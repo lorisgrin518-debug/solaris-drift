@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
 use crate::fauna::HostileCreature;
+use crate::session::NewGameSet;
 use crate::state::{
     ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind,
     Selection, SpawnVfxEvent, TriggerRaidEvent, WeaponKind,
@@ -13,6 +14,7 @@ pub struct ColonistsPlugin;
 impl Plugin for ColonistsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_colonists)
+            .add_systems(OnExit(AppScreen::MainMenu), spawn_colonists.in_set(NewGameSet::Spawn))
             .add_systems(Update, update_selection_rings)
             .add_systems(
                 Update,
@@ -38,6 +40,7 @@ pub struct Colonist {
     pub water: f32,
     pub food: f32,
     pub rest: f32,
+    pub resting: bool,
     pub morale: f32,
     pub post: Vec3,
     pub order: ColonistOrder,
@@ -48,6 +51,45 @@ pub struct Colonist {
     pub fire_cd: f32,
     pub work_timer: f32,
     pub walk_phase: f32,
+}
+
+/// Un colon épuisé s'endort sous ce seuil...
+const REST_SLEEP_BELOW: f32 = 18.0;
+/// ... et ne reprend le travail qu'une fois vraiment reposé.
+const REST_WAKE_AT: f32 = 80.0;
+
+impl Colonist {
+    pub fn is_alive(&self) -> bool {
+        self.health > 0.0
+    }
+
+    /// Fait évoluer la fatigue. Renvoie `true` tant que le colon dort.
+    /// `available` est faux si une alerte ou un ordre direct le tient éveillé.
+    fn update_rest(&mut self, hours: f32, available: bool) -> bool {
+        self.rest = (self.rest - 3.2 * hours).max(0.0);
+        if !available {
+            self.resting = false;
+        } else if self.rest < REST_SLEEP_BELOW {
+            self.resting = true;
+        }
+        if self.resting {
+            self.rest = (self.rest + 20.0 * hours).min(100.0);
+            if self.rest >= REST_WAKE_AT {
+                self.resting = false;
+            }
+        }
+        self.resting
+    }
+
+    /// Applique un kit médical. Sans effet (`false`) sur un colon décédé.
+    pub fn apply_medkit(&mut self) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        self.health = (self.health + 55.0).min(100.0);
+        self.injured = false;
+        true
+    }
 }
 
 #[derive(Component)]
@@ -98,6 +140,7 @@ fn spawn_colonists(
                     water: 82.0,
                     food: 82.0,
                     rest: 90.0,
+                    resting: false,
                     morale: 75.0,
                     post: pos,
                     order: ColonistOrder::Auto,
@@ -181,7 +224,6 @@ fn update_colonists(
         let heat = if state.temp_c > 35.0 { 1.6 * c.armor.dmg_mult() } else { 1.0 };
         c.water = (c.water - 3.6 * heat * hours).max(0.0);
         c.food = (c.food - 2.6 * hours).max(0.0);
-        c.rest = (c.rest - 3.2 * hours).max(0.0);
 
         if c.water < 30.0 && state.water >= 4.0 {
             state.water -= 4.0;
@@ -191,9 +233,9 @@ fn update_colonists(
             if state.meals > 0 { state.meals -= 1; c.food = (c.food + 80.0).min(100.0); c.morale = (c.morale + 10.0).min(100.0); }
             else { state.food -= 4.0; c.food = (c.food + 60.0).min(100.0); }
         }
-        if c.rest < 18.0 && c.order == ColonistOrder::Auto {
+        let available = !state.alert && c.order == ColonistOrder::Auto;
+        if c.update_rest(hours, available) {
             c.status = "Se repose";
-            c.rest = (c.rest + 20.0 * hours).min(100.0);
             continue;
         }
 
@@ -469,5 +511,67 @@ fn colonist_combat(
                 commands.entity(h_ent).despawn_recursive();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn colonist() -> Colonist {
+        Colonist {
+            name: "Test",
+            role: "Test",
+            health: 100.0,
+            water: 80.0,
+            food: 80.0,
+            rest: 90.0,
+            resting: false,
+            morale: 75.0,
+            post: Vec3::ZERO,
+            order: ColonistOrder::Auto,
+            status: "Pret",
+            weapon: WeaponKind::LaserPistol,
+            armor: ArmorKind::Suit,
+            injured: false,
+            fire_cd: 0.0,
+            work_timer: 0.0,
+            walk_phase: 0.0,
+        }
+    }
+
+    #[test]
+    fn exhausted_colonist_sleeps_until_rested() {
+        let mut c = colonist();
+        c.rest = 17.0;
+        let mut steps = 0;
+        while c.update_rest(0.05, true) {
+            steps += 1;
+            assert!(steps < 1000, "le colon ne se reveille jamais");
+        }
+        assert!(c.rest >= REST_WAKE_AT);
+        assert!(!c.update_rest(0.05, true));
+    }
+
+    #[test]
+    fn alert_or_order_wakes_a_sleeping_colonist() {
+        let mut c = colonist();
+        c.rest = 10.0;
+        assert!(c.update_rest(0.05, true));
+        assert!(!c.update_rest(0.05, false));
+    }
+
+    #[test]
+    fn medkit_heals_the_living_but_not_the_dead() {
+        let mut c = colonist();
+        c.health = 20.0;
+        c.injured = true;
+        assert!(c.apply_medkit());
+        assert_eq!(c.health, 75.0);
+        assert!(!c.injured);
+
+        c.health = 0.0;
+        assert!(!c.apply_medkit());
+        assert_eq!(c.health, 0.0);
     }
 }

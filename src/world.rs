@@ -5,13 +5,16 @@ use rand::{Rng, SeedableRng};
 use rand::rngs::StdRng;
 
 use crate::shaders::{generate_sand_normal_image, OasisWaterMaterial, WaterUniforms};
-use crate::state::{ground_pos, height_at, MAP_HALF};
+use crate::session::NewGameSet;
+use crate::state::{ground_pos, height_at, AppScreen, MAP_HALF};
 
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_world)
+            .add_systems(PostStartup, spawn_world_objects)
+            .add_systems(OnExit(AppScreen::MainMenu), spawn_world_objects.in_set(NewGameSet::Spawn))
             .add_systems(Update, animate_world);
     }
 }
@@ -59,6 +62,10 @@ pub struct Monolith {
     pub active: bool,
     pub marked: bool,
 }
+
+/// Générateur pris juste après le décor : chaque nouvelle partie retrouve la même carte.
+#[derive(Resource)]
+struct WorldRng(StdRng);
 
 #[derive(Component)]
 pub struct MonolithRing;
@@ -308,6 +315,19 @@ fn setup_world(
             });
     }
 
+    commands.insert_resource(WorldRng(rng));
+    commands.insert_resource(shared);
+}
+
+/// Contenu interactif de la carte, recréé à chaque nouvelle partie.
+fn spawn_world_objects(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    shared: Res<SharedMaterials>,
+    world_rng: Res<WorldRng>,
+) {
+    let mut rng = world_rng.0.clone();
+
     // 5. Ressources dispersées (ferraille, roche, cristaux, cactus)
     let mut spawn_node = |kind: NodeKind, x: f32, z: f32, marked: bool| {
         let (mesh, mat, y) = match kind {
@@ -417,8 +437,6 @@ fn setup_world(
                 ));
             });
     }
-
-    commands.insert_resource(shared);
 }
 
 fn animate_world(

@@ -1,4 +1,5 @@
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::Indices;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -95,6 +96,8 @@ fn spawn_sky_dome(
     });
     commands.spawn((
         SkyDome,
+        // Sans cela, le dôme masque le soleil et plonge toute la carte dans l'ombre
+        NotShadowCaster,
         Mesh3d(meshes.add(inverted_sky_sphere(420.0))),
         MeshMaterial3d(mat),
         Transform::default(),

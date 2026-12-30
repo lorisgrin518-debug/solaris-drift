@@ -3,6 +3,7 @@ mod buildings;
 mod camera;
 mod colonists;
 mod fauna;
+mod session;
 mod shaders;
 mod state;
 mod ui;
@@ -17,6 +18,7 @@ use buildings::BuildingsPlugin;
 use camera::CameraPlugin;
 use colonists::ColonistsPlugin;
 use fauna::FaunaPlugin;
+use session::SessionPlugin;
 use shaders::ShadersPlugin;
 use state::{ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, Selection, SpawnVfxEvent, TriggerRaidEvent};
 use ui::UiPlugin;
@@ -27,7 +29,6 @@ use world::WorldPlugin;
 fn main() {
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.86, 0.66, 0.48)))
-        .init_state::<AppScreen>()
         .init_resource::<ColonyState>()
         .init_resource::<Selection>()
         .init_resource::<ActiveDilemma>()
@@ -42,7 +43,10 @@ fn main() {
             }),
             ..default()
         }))
+        // Après DefaultPlugins : init_state a besoin de StatesPlugin
+        .init_state::<AppScreen>()
         .add_plugins((
+            SessionPlugin,
             ShadersPlugin,
             WorldPlugin,
             AtmospherePlugin,

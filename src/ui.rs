@@ -1,10 +1,12 @@
 use bevy::app::AppExit;
 use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
 
 use crate::buildings::Building;
 use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
+use crate::session::GameSession;
 use crate::state::{
     AppScreen, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind, Selection, Weather,
 };
@@ -68,7 +70,7 @@ struct BuildHintText;
 #[derive(Component)]
 struct CrewListContainer;
 #[derive(Component)]
-struct CrewCardBtn(Entity);
+pub struct CrewCardBtn(Entity);
 #[derive(Component)]
 struct CrewCardText(Entity);
 
@@ -111,10 +113,13 @@ const TEXT_GOLD: Color = Color::srgb(0.98, 0.78, 0.38);
 
 // ==================== MENU PRINCIPAL ====================
 
-fn spawn_main_menu(mut commands: Commands) {
+fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>) {
+    let game_started = session.started;
     commands
         .spawn((
             MainMenuRoot,
+            Interaction::default(),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -153,7 +158,7 @@ fn spawn_main_menu(mut commands: Commands) {
                     TextColor(TEXT_GOLD),
                 ));
                 card.spawn((
-                    Text::new("Survie & Colonie 3D — Batiments dynamiques, Faune & Resonance"),
+                    Text::new("Survie & Colonie 3D - Batiments dynamiques, Faune & Resonance"),
                     TextFont { font_size: 14.5, ..default() },
                     TextColor(TEXT_MUTED),
                 ));
@@ -179,6 +184,32 @@ fn spawn_main_menu(mut commands: Commands) {
                         TextColor(TEXT_MAIN),
                     ));
                 });
+
+                // Bouton CONTINUER (seulement si une partie est en cours)
+                if game_started {
+                    card.spawn((
+                        Button,
+                        MenuAction::Resume,
+                        Node {
+                            width: Val::Px(280.0),
+                            height: Val::Px(48.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(BG_BTN),
+                        BorderColor(BORDER_AMBER),
+                        BorderRadius::all(Val::Px(8.0)),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("CONTINUER LA PARTIE"),
+                            TextFont { font_size: 18.0, ..default() },
+                            TextColor(TEXT_MAIN),
+                        ));
+                    });
+                }
 
                 // Bouton NOUVELLE PARTIE
                 card.spawn((
@@ -238,6 +269,7 @@ fn despawn_main_menu(mut commands: Commands, q: Query<Entity, With<MainMenuRoot>
 fn handle_menu_buttons(
     mut next_state: ResMut<NextState<AppScreen>>,
     mut exit: EventWriter<AppExit>,
+    mut session: ResMut<GameSession>,
     mut cam_q: Query<&mut RtsCamera>,
     mut btns: Query<(&Interaction, &MenuAction, &mut BackgroundColor), Changed<Interaction>>,
 ) {
@@ -251,8 +283,10 @@ fn handle_menu_buttons(
                         cam.dist = 36.0;
                         cam.pitch = 0.68;
                     }
+                    session.reset_requested = true;
                     next_state.set(AppScreen::Playing);
                 }
+                MenuAction::Resume => next_state.set(AppScreen::Playing),
                 MenuAction::Quit => {
                     exit.send(AppExit::Success);
                 }
@@ -274,6 +308,8 @@ fn spawn_pause_menu(mut commands: Commands) {
     commands
         .spawn((
             PauseMenuRoot,
+            Interaction::default(),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -387,6 +423,7 @@ fn setup_hud(mut commands: Commands) {
         .with_children(|root| {
             // 1. BARRE SUPÉRIEURE
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(8.0),
@@ -454,6 +491,7 @@ fn setup_hud(mut commands: Commands) {
 
             // 2. BANDEAU OBJECTIF ACTUEL (centré sous la barre)
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(50.0),
@@ -479,6 +517,7 @@ fn setup_hud(mut commands: Commands) {
 
             // 3. PANNEAU GAUCHE — ÉQUIPAGE (cartes cliquables)
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(50.0),
@@ -513,6 +552,7 @@ fn setup_hud(mut commands: Commands) {
 
             // 4. JOURNAL D'ÉVÉNEMENTS (en bas à gauche au-dessus de la barre de construction)
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     bottom: Val::Px(84.0),
@@ -537,6 +577,7 @@ fn setup_hud(mut commands: Commands) {
 
             // 5. PANNEAU DROIT — FICHE DE SÉLECTION & ACTIONS
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(50.0),
@@ -629,6 +670,7 @@ fn setup_hud(mut commands: Commands) {
 
             // 6. BARRE DE CONSTRUCTION EN BAS + ALERTE
             root.spawn((
+                Interaction::default(), // capte la souris : pas de clic sur le terrain derrière
                 Node {
                     position_type: PositionType::Absolute,
                     bottom: Val::Px(8.0),
@@ -798,7 +840,7 @@ fn update_crew_cards(
     for (ct, mut text) in &mut texts {
         if let Ok(c) = colonists.get(ct.0) {
             text.0 = format!(
-                "{} — {}\n[{}] PV:{:.0}% Eau:{:.0}% Faim:{:.0}%",
+                "{} - {}\n[{}] PV:{:.0}% Eau:{:.0}% Faim:{:.0}%",
                 c.name, c.role, c.status, c.health, c.water, c.food
             );
         }
@@ -872,7 +914,7 @@ fn update_hud_text(
     if let Ok(mut t) = hint_q.get_single_mut() {
         if let Some(kind) = sel.build_mode {
             t.0 = format!(
-                "MODE CONSTRUCTION : {} ({}) — {} | Clic gauche au sol pour placer, clic droit pour annuler",
+                "MODE CONSTRUCTION : {} ({}) - {} | Clic gauche au sol pour placer, clic droit pour annuler",
                 kind.name(), format_cost_short(kind.cost()), kind.desc()
             );
         } else {
@@ -903,7 +945,7 @@ fn update_hud_text(
                     );
                     show_action = Some("Mode Auto");
                     show_post = true;
-                    show_heal = c.injured || c.health < 95.0;
+                    show_heal = c.is_alive() && (c.injured || c.health < 95.0);
                 }
             }
             Some(SelectedKind::Building(e)) => {
@@ -1045,10 +1087,10 @@ fn handle_context_actions(
         if let Some(SelectedKind::Colonist(e)) = sel.selected {
             if state.meds > 0 {
                 if let Ok((mut c, _)) = colonists.get_mut(e) {
-                    state.meds -= 1;
-                    c.health = (c.health + 55.0).min(100.0);
-                    c.injured = false;
-                    state.log(format!("{} soigne(e) avec un Kit medical !", c.name));
+                    if c.apply_medkit() {
+                        state.meds -= 1;
+                        state.log(format!("{} soigne(e) avec un Kit medical !", c.name));
+                    }
                 }
             } else {
                 state.log("Aucun Kit medical ! Fabriquez-en dans l'Atelier.");

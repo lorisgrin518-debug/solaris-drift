@@ -3,6 +3,7 @@ use rand::Rng;
 
 use crate::buildings::{BuildStatus, Building};
 use crate::colonists::Colonist;
+use crate::session::NewGameSet;
 use crate::state::{
     ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
     SpawnVfxEvent, TriggerRaidEvent,
@@ -14,6 +15,7 @@ pub struct FaunaPlugin;
 impl Plugin for FaunaPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_peaceful_herds)
+            .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
                 (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful)

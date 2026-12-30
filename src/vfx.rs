@@ -16,7 +16,7 @@ impl Plugin for VfxPlugin {
 }
 
 #[derive(Component)]
-struct VfxItem {
+pub struct VfxItem {
     life: f32,
     max_life: f32,
     vel: Vec3,

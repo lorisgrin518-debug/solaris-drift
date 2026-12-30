@@ -7,7 +7,7 @@ use crate::buildings::{spawn_building, Building};
 use crate::colonists::{Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
 use crate::state::{
-    ground_pos, height_at, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
+    ground_pos, height_at, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
     SpawnVfxEvent, TriggerRaidEvent, MAP_HALF,
 };
 use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
@@ -195,10 +195,13 @@ fn handle_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<ColonyState>,
     sel: Res<Selection>,
+    dilemma: Res<ActiveDilemma>,
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut raid_ev: EventWriter<TriggerRaidEvent>,
     buildings: Query<(Entity, &Transform), With<Building>>,
 ) {
+    // Un dilemme fige le temps tant que le joueur n'a pas choisi
+    if dilemma.current.is_some() { return; }
     if keys.just_pressed(KeyCode::Space) { state.paused = !state.paused; }
     if keys.just_pressed(KeyCode::Digit1) { state.paused = false; state.speed = 1.0; }
     if keys.just_pressed(KeyCode::Digit2) { state.paused = false; state.speed = 2.0; }
@@ -278,6 +281,10 @@ fn handle_world_clicks(
         }
         if let Some(SelectedKind::Colonist(c_ent)) = sel.selected {
             if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
+                if !col.is_alive() {
+                    state.log(format!("{} est decede(e) et ne peut plus recevoir d'ordre.", col.name));
+                    return;
+                }
                 vfx_ev.send(SpawnVfxEvent::MovePing { pos: hit });
                 if let Some((m_ent, _)) = monoliths.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
                     col.order = ColonistOrder::ActivateMonolith(m_ent);
@@ -297,5 +304,35 @@ fn handle_world_clicks(
             rn.marked = !rn.marked;
             state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::DILEMMAS;
+
+    fn press_space(with_dilemma: bool) -> bool {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ColonyState>()
+            .init_resource::<Selection>()
+            .init_resource::<ActiveDilemma>()
+            .add_event::<DamageBuildingEvent>()
+            .add_event::<TriggerRaidEvent>()
+            .add_systems(Update, handle_shortcuts);
+        app.world_mut().resource_mut::<ColonyState>().paused = true;
+        if with_dilemma {
+            app.world_mut().resource_mut::<ActiveDilemma>().current = Some(DILEMMAS[0].clone());
+        }
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+        app.update();
+        app.world().resource::<ColonyState>().paused
+    }
+
+    #[test]
+    fn space_resumes_only_without_a_pending_dilemma() {
+        assert!(!press_space(false));
+        assert!(press_space(true));
     }
 }

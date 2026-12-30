@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use rand::Rng;
 
+use crate::session::NewGameSet;
 use crate::state::{ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, Weather};
 use crate::world::SharedMaterials;
 
@@ -9,6 +10,7 @@ pub struct BuildingsPlugin;
 impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_starting_base)
+            .add_systems(OnExit(AppScreen::MainMenu), spawn_starting_base.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
                 (handle_building_damage, update_buildings, update_debris).run_if(in_state(AppScreen::Playing)),

@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
 
 use crate::colonists::Colonist;
 use crate::state::{
@@ -13,14 +14,10 @@ impl Plugin for UiExtrasPlugin {
         app.add_systems(Startup, (setup_crafting_panel, setup_dilemma_modal))
             .add_systems(
                 Update,
-                (
-                    sync_crafting_panel,
-                    handle_craft_buttons,
-                    sync_dilemma_modal,
-                    handle_dilemma_buttons,
-                )
-                    .run_if(in_state(AppScreen::Playing)),
-            );
+                (handle_craft_buttons, handle_dilemma_buttons).run_if(in_state(AppScreen::Playing)),
+            )
+            // Actifs sur tous les écrans pour se masquer au retour au menu principal
+            .add_systems(Update, (sync_crafting_panel, sync_dilemma_modal));
     }
 }
 
@@ -63,6 +60,8 @@ fn setup_crafting_panel(mut commands: Commands) {
     commands
         .spawn((
             CraftingPanelRoot,
+            Interaction::default(),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(88.0),
@@ -126,11 +125,12 @@ fn setup_crafting_panel(mut commands: Commands) {
 }
 
 fn sync_crafting_panel(
+    screen: Res<State<AppScreen>>,
     sel: Res<Selection>,
     mut q: Query<&mut Node, With<CraftingPanelRoot>>,
 ) {
     if let Ok(mut n) = q.get_single_mut() {
-        n.display = if sel.crafting_open { Display::Flex } else { Display::None };
+        n.display = if sel.crafting_open && *screen.get() != AppScreen::MainMenu { Display::Flex } else { Display::None };
     }
 }
 
@@ -171,13 +171,13 @@ fn handle_craft_buttons(
                         };
                         let mut equipped = None;
                         if let Some((_, mut c)) = target {
-                            if c.weapon != WeaponKind::PlasmaRifle {
+                            if c.is_alive() && c.weapon != WeaponKind::PlasmaRifle {
                                 c.weapon = WeaponKind::PlasmaRifle;
                                 equipped = Some(c.name);
                             }
                         }
                         if equipped.is_none() {
-                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.weapon != WeaponKind::PlasmaRifle) {
+                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.is_alive() && c.weapon != WeaponKind::PlasmaRifle) {
                                 c.weapon = WeaponKind::PlasmaRifle;
                                 equipped = Some(c.name);
                             }
@@ -201,13 +201,13 @@ fn handle_craft_buttons(
                         };
                         let mut equipped = None;
                         if let Some((_, mut c)) = target {
-                            if c.armor != ArmorKind::CompositeArmor {
+                            if c.is_alive() && c.armor != ArmorKind::CompositeArmor {
                                 c.armor = ArmorKind::CompositeArmor;
                                 equipped = Some(c.name);
                             }
                         }
                         if equipped.is_none() {
-                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.armor != ArmorKind::CompositeArmor) {
+                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.is_alive() && c.armor != ArmorKind::CompositeArmor) {
                                 c.armor = ArmorKind::CompositeArmor;
                                 equipped = Some(c.name);
                             }
@@ -239,6 +239,8 @@ fn setup_dilemma_modal(mut commands: Commands) {
     commands
         .spawn((
             DilemmaModalRoot,
+            Interaction::default(),
+            FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
@@ -267,7 +269,7 @@ fn setup_dilemma_modal(mut commands: Commands) {
             ))
             .with_children(|card| {
                 card.spawn((
-                    Text::new("ALERTE EVENEMENT — DECISION REQUISE"),
+                    Text::new("ALERTE EVENEMENT - DECISION REQUISE"),
                     TextFont { font_size: 12.0, ..default() },
                     TextColor(Color::srgb(0.28, 0.94, 0.92)),
                 ));
@@ -332,6 +334,7 @@ fn setup_dilemma_modal(mut commands: Commands) {
 }
 
 fn sync_dilemma_modal(
+    screen: Res<State<AppScreen>>,
     dilemma: Res<ActiveDilemma>,
     mut root_q: Query<&mut Node, With<DilemmaModalRoot>>,
     mut title_q: Query<&mut Text, (With<DilemmaTitleText>, Without<DilemmaDescText>, Without<DilemmaBtnAText>, Without<DilemmaBtnBText>)>,
@@ -340,7 +343,8 @@ fn sync_dilemma_modal(
     mut b_q: Query<&mut Text, (With<DilemmaBtnBText>, Without<DilemmaTitleText>, Without<DilemmaDescText>, Without<DilemmaBtnAText>)>,
 ) {
     let Ok(mut node) = root_q.get_single_mut() else { return };
-    if let Some(d) = &dilemma.current {
+    let visible = *screen.get() != AppScreen::MainMenu;
+    if let Some(d) = dilemma.current.as_ref().filter(|_| visible) {
         node.display = Display::Flex;
         if let Ok(mut t) = title_q.get_single_mut() { t.0 = d.title.into(); }
         if let Ok(mut t) = desc_q.get_single_mut() { t.0 = d.desc.into(); }
@@ -379,7 +383,7 @@ fn handle_dilemma_buttons(
                             state.meds += 2;
                             state.meals += 3;
                             raid_ev.send(TriggerRaidEvent { size: 4, label: "BALISE ORBITALE".into() });
-                            state.log("Capsule pillee : +25F, +2 Kits, +3 Repas — ASSAUT!");
+                            state.log("Capsule pillee : +25F, +2 Kits, +3 Repas - ASSAUT!");
                         }
                         (1, DilemmaPick::B) => {
                             state.science += 35.0;
