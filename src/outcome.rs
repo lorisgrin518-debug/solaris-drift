@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::colonists::Colonist;
+use crate::map::MapCode;
 use crate::session::GameSession;
 use crate::state::{AppScreen, ColonyState};
 
@@ -64,6 +65,7 @@ fn spawn_end_screen(
     mut commands: Commands,
     outcome: Res<Outcome>,
     state: Res<ColonyState>,
+    map: Res<MapCode>,
     colonists: Query<&Colonist>,
 ) {
     let victory = *outcome == Outcome::Victory;
@@ -83,8 +85,8 @@ fn spawn_end_screen(
         )
     };
     let stats = format!(
-        "Jour atteint : {}\nSurvivants : {} / {}\nBatiments construits : {}\nRecoltes : {}\nCreatures eliminees : {}\nMonolithes actives : {} / 3",
-        state.day, alive, colonists.iter().count(), state.built_count, state.harvested_count, kills, state.monoliths_active
+        "Jour atteint : {}\nSurvivants : {} / {}\nBatiments construits : {}\nRecoltes : {}\nCreatures eliminees : {}\nMonolithes actives : {} / 3\nCode de la carte : {}",
+        state.day, alive, colonists.iter().count(), state.built_count, state.harvested_count, kills, state.monoliths_active, map.current
     );
 
     commands

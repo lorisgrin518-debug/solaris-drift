@@ -46,7 +46,7 @@ fn new_game_requested(session: Res<GameSession>) -> bool {
     session.reset_requested
 }
 
-/// Tout ce qui appartient à une partie (le terrain et le décor sont conservés).
+/// Tout ce qui appartient à une partie (le terrain et le décor sont refaits par `world`).
 type GameEntityFilter = Or<(
     With<Building>,
     With<FallingDebris>,
@@ -144,7 +144,7 @@ mod tests {
             count::<Monolith>(&mut app),
             count::<PeacefulAnimal>(&mut app),
         );
-        assert_eq!(initial, (4, 5, 48, 3, 3, 4));
+        assert_eq!(initial, (4, 5, 73, 3, 3, 4));
 
         go_to(&mut app, AppScreen::Playing);
         play_a_bit(&mut app);
@@ -167,6 +167,30 @@ mod tests {
         assert!(world.query::<&Colonist>().iter(world).all(|c| c.health > 0.0));
         assert!(world.query::<&Monolith>().iter(world).all(|m| !m.active));
         assert!(!world.resource::<GameSession>().reset_requested);
+    }
+
+    #[test]
+    fn a_new_code_changes_the_map_and_the_old_code_brings_it_back() {
+        use crate::map::MapCode;
+        let mut app = headless_game();
+        let mut play = |code: &str| {
+            go_to(&mut app, AppScreen::MainMenu);
+            app.world_mut().resource_mut::<MapCode>().draft = code.into();
+            app.world_mut().resource_mut::<GameSession>().reset_requested = true;
+            go_to(&mut app, AppScreen::Playing);
+            let entities = app.world().entities().len();
+            let world = app.world_mut();
+            let mut spots: Vec<_> = world
+                .query_filtered::<&Transform, Or<(With<ResourceNode>, With<Monolith>)>>()
+                .iter(world)
+                .map(|t| (t.translation.x.to_bits(), t.translation.z.to_bits()))
+                .collect();
+            spots.sort();
+            (entities, spots)
+        };
+        let (first, other, again) = (play("KARUMI"), play("ZODENA"), play("KARUMI"));
+        assert_ne!(first.1, other.1);
+        assert!(first == again, "meme code : meme carte, sans reste de la precedente");
     }
 
     #[test]
@@ -304,6 +328,29 @@ mod tests {
         run_hours(&mut app, 10.0);
         let (hour, s) = statuses(&mut app);
         assert!(s.iter().all(|s| !s.contains("Dort") && *s != "Se detend"), "{hour} {s:?}");
+    }
+
+    /// Sans aucun choix du joueur, aucune carte ne doit provoquer d'assaut les premiers jours.
+    #[test]
+    fn an_untouched_colony_is_safe_for_three_days_on_every_map() {
+        use crate::map::MapCode;
+        for code in ["KARUMI", "ZODENA", "TIKOVA", "NELUSO", "RAZIKO", "MOLETU"] {
+            let mut app = headless_game();
+            app.world_mut().resource_mut::<MapCode>().draft = code.into();
+            app.world_mut().resource_mut::<GameSession>().reset_requested = true;
+            go_to(&mut app, AppScreen::Playing);
+            let mut peak: f32 = 0.0;
+            for _ in 0..12 {
+                run_hours(&mut app, 6.0);
+                peak = peak.max(app.world().resource::<ColonyState>().resonance);
+            }
+            let world = app.world_mut();
+            let morale: Vec<i32> = world.query::<&Colonist>().iter(world).map(|c| c.morale as i32).collect();
+            let st = world.resource::<ColonyState>();
+            println!("CARTE {code} resonance max {peak:.0} moral{morale:?} eau{:.0} rations{:.0}", st.water, st.food);
+            assert!(peak < 70.0, "{code}");
+            assert!(morale.iter().all(|m| *m > 50), "{code} {morale:?}");
+        }
     }
 
     /// Mesure d'équilibrage : une base de départ laissée seule doit tenir au moins un jour entier.

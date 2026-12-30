@@ -470,13 +470,7 @@ fn update_colonists(
                             let take = n.amount.min(6.0);
                             n.amount -= take;
                             state.harvested_count += 1;
-                            match n.kind {
-                                NodeKind::Scrap => { state.scrap += take * mods.scrap; state.resonance += 0.4; }
-                                NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
-                                NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
-                                NodeKind::Cactus => { state.water += 3.5; state.food += 3.5; }
-                            }
-                            state.resonance = state.resonance.min(100.0);
+                            collect(&mut c, &mut state, n.kind, take, n.amount <= 0.0);
                             if n.amount <= 0.0 {
                                 commands.entity(n_ent).despawn_recursive();
                                 c.order = ColonistOrder::Auto;
@@ -674,13 +668,7 @@ fn update_colonists(
                         let take = n.amount.min(5.0);
                         n.amount -= take;
                         state.harvested_count += 1;
-                        match n.kind {
-                            NodeKind::Scrap => { state.scrap += take * mods.scrap; state.resonance += 0.4; }
-                            NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
-                            NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
-                            NodeKind::Cactus => { state.water += 3.0; state.food += 3.0; }
-                        }
-                        state.resonance = state.resonance.min(100.0);
+                        collect(&mut c, &mut state, n.kind, take, n.amount <= 0.0);
                         if n.amount <= 0.0 {
                             commands.entity(n_ent).despawn_recursive();
                         }
@@ -707,7 +695,25 @@ fn update_colonists(
 }
 
 fn node_job(kind: NodeKind) -> Job {
-    if kind == NodeKind::Cactus { Job::Gather } else { Job::Mine }
+    if kind.is_plant() { Job::Gather } else { Job::Mine }
+}
+
+/// Ce que rapporte une récolte de `take` unités ; `last` quand le gisement est épuisé.
+fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32, last: bool) {
+    match kind {
+        NodeKind::Scrap => { state.scrap += take * c.mods().scrap; state.resonance += 0.4; }
+        NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
+        NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
+        NodeKind::Cactus => { state.water += take * 0.6; state.food += take * 0.6; }
+        NodeKind::Gourd => state.water += take * 1.4,
+        NodeKind::Ember => { state.food += take * 1.2; c.morale = (c.morale + 2.0).min(100.0); }
+        NodeKind::Lily => state.resonance -= take * 0.8,
+        NodeKind::Aloe => if last {
+            state.meds += 1;
+            state.log(format!("{} prepare un kit medical avec l'aloes de verre.", c.name));
+        },
+    }
+    state.resonance = state.resonance.clamp(0.0, 100.0);
 }
 
 /// Écarte doucement les colons qui se superposent.
@@ -911,5 +917,23 @@ mod tests {
         busy.update_morale(3.0, false, false, false);
         assert!(fire.morale > sand.morale && sand.morale > 75.0);
         assert!(weary.morale < busy.morale && busy.morale < 75.0);
+    }
+
+    #[test]
+    fn each_desert_plant_has_its_own_use() {
+        let (mut c, mut st) = (colonist(), ColonyState::default());
+        let (water, food, meds, morale) = (st.water, st.food, st.meds, c.morale);
+        st.resonance = 5.0;
+        collect(&mut c, &mut st, NodeKind::Gourd, 5.0, false);
+        assert!(st.water > water && st.food == food);
+        collect(&mut c, &mut st, NodeKind::Ember, 5.0, false);
+        assert!(st.food > food && c.morale > morale);
+        collect(&mut c, &mut st, NodeKind::Aloe, 5.0, false);
+        assert_eq!(st.meds, meds);
+        collect(&mut c, &mut st, NodeKind::Aloe, 2.0, true);
+        assert_eq!(st.meds, meds + 1);
+        collect(&mut c, &mut st, NodeKind::Lily, 5.0, false);
+        collect(&mut c, &mut st, NodeKind::Lily, 5.0, true);
+        assert_eq!(st.resonance, 0.0);
     }
 }

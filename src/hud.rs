@@ -12,7 +12,7 @@ use crate::state::{
     AppScreen, BuildCategory, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind, Selection, Weather,
 };
 use crate::ui::{BG_ACCENT, BG_BTN, BG_BTN_HOVER, BORDER_AMBER, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
-use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode};
+use crate::world::{AlienNest, Monolith, ResourceNode};
 
 pub struct HudPlugin;
 
@@ -767,15 +767,9 @@ fn update_selection_panel(
         }
         Some(SelectedKind::Resource(e)) => {
             if let Ok(rn) = nodes.get(e) {
-                let kind_lbl = match rn.kind {
-                    NodeKind::Scrap => "Epave metallique (Ferraille)",
-                    NodeKind::Stone => "Rocher basalte (Roche)",
-                    NodeKind::Crystal => "Gisement de cristal",
-                    NodeKind::Cactus => "Cactus d'oasis (Eau + Rations)",
-                };
                 info = format!(
                     "RESSOURCE : {}\nQuantite restante : {:.0}\nMarque pour recolte : {}\n\nAstuce : selectionnez un colon et faites clic droit ici pour recolter immediatement.",
-                    kind_lbl, rn.amount, if rn.marked { "Oui" } else { "Non" }
+                    rn.kind.label(), rn.amount, if rn.marked { "Oui" } else { "Non" }
                 );
                 show_action = Some(if rn.marked { "Annuler recolte" } else { "Marquer recolte" });
             }

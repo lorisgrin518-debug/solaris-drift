@@ -3,6 +3,7 @@ use rand::Rng;
 
 use crate::buildings::{BuildStatus, Building};
 use crate::colonists::Colonist;
+use crate::map::MapLayout;
 use crate::session::NewGameSet;
 use crate::state::{
     ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
@@ -69,20 +70,21 @@ fn spawn_peaceful_herds(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     shared: Res<SharedMaterials>,
+    layout: Res<MapLayout>,
 ) {
     let camel_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.83, 0.64, 0.42), ..default() });
     let fennec_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.91, 0.59, 0.25), ..default() });
     let tort_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.31, 0.53, 0.47), ..default() });
 
     let herds = [
-        ("Dromacristal", Vec3::new(-20.0, 0.0, -18.0), camel_mat.clone(), 2.4, 0.9),
-        ("Dromacristal", Vec3::new(-16.0, 0.0, -21.0), camel_mat, 2.4, 0.9),
-        ("Fennec solaire", Vec3::new(22.0, 0.0, 16.0), fennec_mat, 4.8, 0.5),
-        ("Carapace-prisme", Vec3::new(-25.0, 0.0, 19.0), tort_mat, 1.3, 0.8),
+        ("Dromacristal", camel_mat.clone(), 2.4, 0.9),
+        ("Dromacristal", camel_mat, 2.4, 0.9),
+        ("Fennec solaire", fennec_mat, 4.8, 0.5),
+        ("Carapace-prisme", tort_mat, 1.3, 0.8),
     ];
 
-    for (name, p, mat, speed, scale) in herds {
-        let pos = ground_pos(p.x, p.z, 0.0);
+    for ((name, mat, speed, scale), p) in herds.into_iter().zip(layout.herds) {
+        let pos = ground_pos(p.x, p.y, 0.0);
         commands
             .spawn((
                 PeacefulAnimal { name, tamed: false, wander: pos, speed },

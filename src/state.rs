@@ -2,6 +2,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub use crate::map::{ground_pos, height_at};
+
 pub const MAP_HALF: f32 = 110.0;
 
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
@@ -454,42 +456,4 @@ pub enum SpawnVfxEvent {
     Laser { from: Vec3, to: Vec3, color: Color },
     Spark { pos: Vec3, color: Color },
     MovePing { pos: Vec3 },
-}
-
-// --- Relief procédural déterministe des dunes de Khepri-IV ---
-fn hash2(x: f32, z: f32) -> f32 {
-    let s = (x * 127.1 + z * 311.7).sin() * 43758.5453;
-    s - s.floor()
-}
-
-fn smooth_noise(x: f32, z: f32) -> f32 {
-    let xi = x.floor();
-    let zi = z.floor();
-    let xf = x - xi;
-    let zf = z - zi;
-    let u = xf * xf * (3.0 - 2.0 * xf);
-    let v = zf * zf * (3.0 - 2.0 * zf);
-    let a = hash2(xi, zi);
-    let b = hash2(xi + 1.0, zi);
-    let c = hash2(xi, zi + 1.0);
-    let d = hash2(xi + 1.0, zi + 1.0);
-    a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
-}
-
-pub fn height_at(x: f32, z: f32) -> f32 {
-    let mut h = smooth_noise(x * 0.03, z * 0.03) * 6.0
-        + smooth_noise(x * 0.08, z * 0.08) * 2.0
-        + smooth_noise(x * 0.2, z * 0.2) * 0.4;
-    h += (x * 0.05 + z * 0.02).sin() * 1.5;
-    let d = x.hypot(z);
-    h *= (0.25 + d / 40.0).min(1.0);
-    let od = (x + 18.0).hypot(z - 12.0);
-    if od < 9.0 {
-        h -= (1.0 - od / 9.0) * 1.1;
-    }
-    h - 3.0
-}
-
-pub fn ground_pos(x: f32, z: f32, y_offset: f32) -> Vec3 {
-    Vec3::new(x, height_at(x, z) + y_offset, z)
 }

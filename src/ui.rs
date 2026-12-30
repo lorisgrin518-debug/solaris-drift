@@ -1,8 +1,10 @@
 use bevy::app::AppExit;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::camera::RtsCamera;
+use crate::map::MapCode;
 use crate::session::GameSession;
 use crate::state::AppScreen;
 
@@ -14,7 +16,7 @@ impl Plugin for UiPlugin {
             .add_systems(OnExit(AppScreen::MainMenu), despawn_main_menu)
             .add_systems(OnEnter(AppScreen::Paused), spawn_pause_menu)
             .add_systems(OnExit(AppScreen::Paused), despawn_pause_menu)
-            .add_systems(Update, handle_menu_buttons.run_if(in_state(AppScreen::MainMenu)))
+            .add_systems(Update, (handle_menu_buttons, type_map_code).chain().run_if(in_state(AppScreen::MainMenu)))
             .add_systems(Update, handle_pause_buttons.run_if(in_state(AppScreen::Paused)));
     }
 }
@@ -30,8 +32,12 @@ enum MenuAction {
     Play,
     Resume,
     MainMenu,
+    OtherMap,
     Quit,
 }
+
+#[derive(Component)]
+struct MapCodeText;
 
 // --- Palette ---
 const BG_PANEL: Color = Color::srgba(0.08, 0.05, 0.04, 0.88);
@@ -46,8 +52,15 @@ pub const TEXT_GOLD: Color = Color::srgb(0.98, 0.78, 0.38);
 
 // ==================== MENU PRINCIPAL ====================
 
-fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>) {
+fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>, mut map: ResMut<MapCode>, mut first: Local<Option<()>>) {
     let game_started = session.started;
+    // Au lancement, la carte proposée est celle du décor ; ensuite, on en propose une nouvelle
+    let hint = if first.replace(()).is_none() {
+        "Tapez un code : le meme code redonne la meme carte.".to_string()
+    } else {
+        map.reroll();
+        format!("Tapez un code. Derniere carte jouee : {}", map.current)
+    };
     commands
         .spawn((
             MainMenuRoot,
@@ -144,6 +157,44 @@ fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>) {
                     });
                 }
 
+                // Code de la prochaine carte
+                card.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() }).with_children(|row| {
+                    row.spawn((Text::new("Carte"), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT_MUTED)));
+                    row.spawn((
+                        Node {
+                            width: Val::Px(170.0),
+                            height: Val::Px(36.0),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.05, 0.03, 0.02)),
+                        BorderColor(BORDER_AMBER),
+                        BorderRadius::all(Val::Px(6.0)),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((MapCodeText, Text::default(), TextFont { font_size: 18.0, ..default() }, TextColor(TEXT_GOLD)));
+                    });
+                    row.spawn((
+                        Button,
+                        MenuAction::OtherMap,
+                        Node {
+                            height: Val::Px(36.0),
+                            padding: UiRect::horizontal(Val::Px(12.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(BG_BTN),
+                        BorderRadius::all(Val::Px(6.0)),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new("Au hasard"), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT_MAIN)));
+                    });
+                });
+                card.spawn((Text::new(hint), TextFont { font_size: 11.5, ..default() }, TextColor(TEXT_MUTED)));
+
                 // Bouton NOUVELLE PARTIE
                 card.spawn((
                     Button,
@@ -199,10 +250,30 @@ fn despawn_main_menu(mut commands: Commands, q: Query<Entity, With<MainMenuRoot>
     }
 }
 
+/// Le code se tape directement au clavier ; le trait bas montre où l'on écrit.
+fn type_map_code(mut keys: EventReader<KeyboardInput>, mut map: ResMut<MapCode>, mut texts: Query<&mut Text, With<MapCodeText>>) {
+    for ev in keys.read().filter(|ev| ev.state.is_pressed()) {
+        match &ev.logical_key {
+            Key::Character(typed) => map.type_text(typed),
+            Key::Backspace => {
+                map.draft.pop();
+            }
+            _ => {}
+        }
+    }
+    for mut text in &mut texts {
+        let wanted = format!("{}_", map.draft);
+        if text.0 != wanted {
+            text.0 = wanted;
+        }
+    }
+}
+
 fn handle_menu_buttons(
     mut next_state: ResMut<NextState<AppScreen>>,
     mut exit: EventWriter<AppExit>,
     mut session: ResMut<GameSession>,
+    mut map: ResMut<MapCode>,
     mut cam_q: Query<&mut RtsCamera>,
     mut btns: Query<(&Interaction, &MenuAction, &mut BackgroundColor), Changed<Interaction>>,
 ) {
@@ -220,6 +291,7 @@ fn handle_menu_buttons(
                     next_state.set(AppScreen::Playing);
                 }
                 MenuAction::Resume => next_state.set(AppScreen::Playing),
+                MenuAction::OtherMap => map.reroll(),
                 MenuAction::Quit => {
                     exit.send(AppExit::Success);
                 }
@@ -237,7 +309,7 @@ fn handle_menu_buttons(
 
 // ==================== MENU PAUSE ====================
 
-fn spawn_pause_menu(mut commands: Commands) {
+fn spawn_pause_menu(mut commands: Commands, map: Res<MapCode>) {
     commands
         .spawn((
             PauseMenuRoot,
@@ -274,6 +346,11 @@ fn spawn_pause_menu(mut commands: Commands) {
                     Text::new("PAUSE"),
                     TextFont { font_size: 32.0, ..default() },
                     TextColor(TEXT_GOLD),
+                ));
+                card.spawn((
+                    Text::new(format!("Code de la carte : {}", map.current)),
+                    TextFont { font_size: 14.0, ..default() },
+                    TextColor(TEXT_MUTED),
                 ));
                 for (label, act, primary) in [
                     ("REPRENDRE", MenuAction::Resume, true),

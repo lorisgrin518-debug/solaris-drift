@@ -6,6 +6,7 @@ mod crew_panel;
 mod fauna;
 mod hud;
 mod icons;
+mod map;
 mod outcome;
 mod props;
 mod schedule;
@@ -28,6 +29,7 @@ use colonists::ColonistsPlugin;
 use crew_panel::CrewPanelPlugin;
 use fauna::FaunaPlugin;
 use hud::HudPlugin;
+use map::MapCode;
 use outcome::OutcomePlugin;
 use schedule::SchedulePlugin;
 use session::SessionPlugin;
@@ -41,6 +43,7 @@ use world::WorldPlugin;
 fn main() {
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.86, 0.66, 0.48)))
+        .insert_resource(MapCode::random())
         .init_resource::<ColonyState>()
         .init_resource::<Selection>()
         .init_resource::<ActiveDilemma>()
