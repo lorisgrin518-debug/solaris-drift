@@ -519,7 +519,7 @@ fn populate_crew(
 }
 
 /// « Ayla Varn » devient « Ayla », mais « Dr. Senn » reste entier.
-fn short_name(name: &str) -> &str {
+pub fn short_name(name: &str) -> &str {
     if name.starts_with("Dr.") { name } else { name.split(' ').next().unwrap_or(name) }
 }
 

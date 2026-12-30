@@ -8,6 +8,7 @@ mod hud;
 mod icons;
 mod outcome;
 mod props;
+mod schedule;
 mod session;
 mod shaders;
 mod skills;
@@ -28,6 +29,7 @@ use crew_panel::CrewPanelPlugin;
 use fauna::FaunaPlugin;
 use hud::HudPlugin;
 use outcome::OutcomePlugin;
+use schedule::SchedulePlugin;
 use session::SessionPlugin;
 use shaders::ShadersPlugin;
 use state::{ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, Selection, SpawnVfxEvent, TriggerRaidEvent};
@@ -72,6 +74,7 @@ fn main() {
             UiPlugin,
             HudPlugin,
             CrewPanelPlugin,
+            SchedulePlugin,
             UiExtrasPlugin,
         ))
         .run();

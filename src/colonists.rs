@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
 use crate::fauna::HostileCreature;
+use crate::schedule::{Schedule, Slot};
 use crate::session::NewGameSet;
 use crate::skills::{Interest, Job, Priorities, Priority, Skill, Skills, Trait, TraitMods};
 use crate::state::{
@@ -60,12 +61,21 @@ pub struct Colonist {
     pub priorities: Priorities,
     /// Tâche choisie automatiquement ; en changer remet le travail en cours à zéro.
     pub job: Option<Job>,
+    pub schedule: Schedule,
 }
 
 /// Un colon épuisé s'endort sous ce seuil...
 const REST_SLEEP_BELOW: f32 = 18.0;
 /// ... et ne reprend le travail qu'une fois vraiment reposé.
 const REST_WAKE_AT: f32 = 80.0;
+/// Pendant ses heures de travail, une sieste d'épuisement est plus courte.
+const REST_NAP_UNTIL: f32 = 45.0;
+/// Aux heures de sommeil, un colon va au lit sous ce seuil et récupère entièrement.
+const REST_BEDTIME: f32 = 90.0;
+/// Trop fatigué, un colon perd le moral.
+const REST_WEARY: f32 = 30.0;
+/// Sous ce moral, le temps libre sert à se détendre.
+const MORALE_LOW: f32 = 50.0;
 
 impl Colonist {
     /// Colon en bonne santé, sans trait, de niveau moyen partout.
@@ -94,6 +104,7 @@ impl Colonist {
             traits: &[],
             priorities: Priorities([Priority::Normal; 5]),
             job: None,
+            schedule: Schedule::default(),
         }
     }
 
@@ -141,16 +152,21 @@ impl Colonist {
     /// Fait évoluer la fatigue. Renvoie `true` tant que le colon dort.
     /// `available` est faux si une alerte ou un ordre direct le tient éveillé.
     /// `recovery` est le repos regagné par heure de sommeil.
-    fn update_rest(&mut self, hours: f32, available: bool, recovery: f32) -> bool {
+    fn update_rest(&mut self, hours: f32, available: bool, recovery: f32, slot: Slot) -> bool {
         self.rest = (self.rest - 3.2 * self.mods().fatigue * hours).max(0.0);
+        let (bedtime, wake_at) = match slot {
+            Slot::Sleep => (REST_BEDTIME, 100.0),
+            Slot::Work => (REST_SLEEP_BELOW, REST_NAP_UNTIL),
+            Slot::Free | Slot::Relax => (REST_SLEEP_BELOW, REST_WAKE_AT),
+        };
         if !available {
             self.resting = false;
-        } else if self.rest < REST_SLEEP_BELOW {
+        } else if self.rest < bedtime {
             self.resting = true;
         }
         if self.resting {
             self.rest = (self.rest + recovery * hours).min(100.0);
-            if self.rest >= REST_WAKE_AT {
+            if self.rest >= wake_at {
                 self.resting = false;
             }
         }
@@ -169,11 +185,13 @@ impl Colonist {
     }
 
     /// Le moral baisse lentement, plus vite en cas de souffrance, et remonte la nuit près d'un feu.
-    fn update_morale(&mut self, hours: f32, night: bool, near_fire: bool) {
+    fn update_morale(&mut self, hours: f32, night: bool, near_fire: bool, relaxing: bool) {
         let mut rate = -0.6;
+        if relaxing { rate += if near_fire { 2.5 } else { 1.0 }; }
+        if self.rest < REST_WEARY { rate -= 1.0; }
         if self.deprived { rate -= 4.0; }
         if self.injured { rate -= 1.5; }
-        if night { rate += if near_fire { 1.4 } else { -1.0 }; }
+        if night { rate += if near_fire { 0.7 } else { -1.0 }; }
         if rate < 0.0 { rate *= self.mods().morale_loss; }
         self.morale = (self.morale + rate * hours).clamp(0.0, 100.0);
     }
@@ -384,7 +402,12 @@ fn update_colonists(
             state.log(format!("{} manque d'eau ou de nourriture et perd de la sante !", c.name));
         }
         let near_fire = campfires.iter().any(|p| p.distance(tr.translation) < 14.0);
-        c.update_morale(hours, night, near_fire);
+        let slot = c.schedule.at(state.hour);
+        let available = !state.alert && c.order == ColonistOrder::Auto;
+        let relaxing = available
+            && !c.resting
+            && (slot == Slot::Relax || (slot == Slot::Free && c.morale < MORALE_LOW));
+        c.update_morale(hours, night, near_fire, relaxing);
 
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
         let bed = shelters
@@ -393,9 +416,8 @@ fn update_colonists(
             .copied();
         let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
         let recovery = if bed_far.is_some() { 0.0 } else if bed.is_some() { 28.0 } else { 14.0 };
-        let available = !state.alert && c.order == ColonistOrder::Auto;
-        if c.update_rest(hours, available, recovery) {
-            c.progress = c.rest / REST_WAKE_AT;
+        if c.update_rest(hours, available, recovery, slot) {
+            c.progress = c.rest / 100.0;
             if let Some(goal) = bed_far {
                 c.status = "Va dormir";
                 move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c.walk_phase);
@@ -573,13 +595,18 @@ fn update_colonists(
             }
         }
 
-        let job = c.priorities.pick(|j| targets[j as usize].is_some() && c.skills.can(j.skill()));
+        let job = c.priorities.pick(|j| targets[j as usize].is_some() && c.skills.can(j.skill()) && (!relaxing || j == Job::Heal));
         c.set_job(job);
         let Some((job, (target, target_pos, _))) = job.and_then(|j| targets[j as usize].map(|t| (j, t))) else {
             c.status = "En veille";
             // Sans travail la nuit, on rejoint le feu de camp le plus proche
             let fire = campfires.iter().min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
-            if let Some(fire) = fire.filter(|_| night && !near_fire) {
+            if relaxing {
+                c.status = "Se detend";
+                if let Some(fire) = fire.filter(|f| f.distance(here) > 3.5) {
+                    move_toward(&mut tr, *fire, 3.1 * spd_mult * dt, &mut c.walk_phase);
+                }
+            } else if let Some(fire) = fire.filter(|_| night && !near_fire) {
                 c.status = "Rejoint le feu";
                 move_toward(&mut tr, *fire, 3.1 * spd_mult * dt, &mut c.walk_phase);
             }
@@ -776,20 +803,20 @@ mod tests {
         let mut c = colonist();
         c.rest = 17.0;
         let mut steps = 0;
-        while c.update_rest(0.05, true, 20.0) {
+        while c.update_rest(0.05, true, 20.0, Slot::Free) {
             steps += 1;
             assert!(steps < 1000, "le colon ne se reveille jamais");
         }
         assert!(c.rest >= REST_WAKE_AT);
-        assert!(!c.update_rest(0.05, true, 20.0));
+        assert!(!c.update_rest(0.05, true, 20.0, Slot::Free));
     }
 
     #[test]
     fn alert_or_order_wakes_a_sleeping_colonist() {
         let mut c = colonist();
         c.rest = 10.0;
-        assert!(c.update_rest(0.05, true, 20.0));
-        assert!(!c.update_rest(0.05, false, 20.0));
+        assert!(c.update_rest(0.05, true, 20.0, Slot::Free));
+        assert!(!c.update_rest(0.05, false, 20.0, Slot::Sleep));
     }
 
     #[test]
@@ -824,8 +851,8 @@ mod tests {
     #[test]
     fn morale_depends_on_comfort_and_drives_work_speed() {
         let (mut warm, mut cold) = (colonist(), colonist());
-        warm.update_morale(5.0, true, true);
-        cold.update_morale(5.0, true, false);
+        warm.update_morale(5.0, true, true, false);
+        cold.update_morale(5.0, true, false, false);
         assert!(warm.morale > 75.0 && cold.morale < 75.0);
         assert!(warm.work_speed() > cold.work_speed());
     }
@@ -842,8 +869,8 @@ mod tests {
         let (mut tireless, mut sleepy) = (colonist(), colonist());
         tireless.traits = &[Trait::Tireless];
         sleepy.traits = &[Trait::HeavySleeper];
-        tireless.update_rest(5.0, true, 0.0);
-        sleepy.update_rest(5.0, true, 0.0);
+        tireless.update_rest(5.0, true, 0.0, Slot::Free);
+        sleepy.update_rest(5.0, true, 0.0, Slot::Free);
         assert!(tireless.rest > sleepy.rest);
     }
 
@@ -860,5 +887,29 @@ mod tests {
         let mut gifted = colonist();
         gifted.traits = &[Trait::GreenThumb];
         assert_eq!(gifted.practice(Skill::Botany, 20.0, &mut state), normal * 2.0);
+    }
+
+    #[test]
+    fn sleep_hours_fill_the_night_and_work_hours_cut_naps_short() {
+        let (mut night, mut day) = (colonist(), colonist());
+        night.rest = 60.0;
+        assert!(night.update_rest(0.05, true, 28.0, Slot::Sleep), "va au lit sans etre epuise");
+        day.rest = 60.0;
+        assert!(!day.update_rest(0.05, true, 28.0, Slot::Work));
+        day.rest = 10.0;
+        while day.update_rest(0.05, true, 28.0, Slot::Work) {}
+        assert!(day.rest < 60.0);
+    }
+
+    #[test]
+    fn relaxing_by_the_fire_lifts_morale_and_weariness_lowers_it() {
+        let (mut fire, mut sand, mut weary, mut busy) = (colonist(), colonist(), colonist(), colonist());
+        fire.update_morale(3.0, false, true, true);
+        sand.update_morale(3.0, false, false, true);
+        weary.rest = 20.0;
+        weary.update_morale(3.0, false, false, false);
+        busy.update_morale(3.0, false, false, false);
+        assert!(fire.morale > sand.morale && sand.morale > 75.0);
+        assert!(weary.morale < busy.morale && busy.morale < 75.0);
     }
 }

@@ -417,6 +417,14 @@ pub enum SelectedKind {
     Animal(Entity),
 }
 
+/// Onglets du tableau d'équipage.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CrewTab {
+    #[default]
+    Priorities,
+    Schedule,
+}
+
 #[derive(Resource, Default)]
 pub struct Selection {
     pub build_mode: Option<BuildingType>,
@@ -424,6 +432,7 @@ pub struct Selection {
     pub cursor_world: Option<Vec3>,
     pub crafting_open: bool,
     pub crew_open: bool,
+    pub crew_tab: CrewTab,
     pub open_category: Option<BuildCategory>,
 }
 

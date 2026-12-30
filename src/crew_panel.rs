@@ -3,9 +3,10 @@ use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::colonists::Colonist;
-use crate::hud::CrewUi;
+use crate::hud::{short_name, CrewUi};
 use crate::skills::{Interest, Job, Priority, Skill};
-use crate::state::{AppScreen, Selection};
+use crate::schedule::{spawn_schedule, PANEL_WIDTH};
+use crate::state::{AppScreen, CrewTab, Selection};
 use crate::ui::{BG_BTN, BORDER_AMBER, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
 
 pub struct CrewPanelPlugin;
@@ -20,7 +21,9 @@ impl Plugin for CrewPanelPlugin {
 }
 
 #[derive(Component)]
-struct CrewPanelRoot;
+struct CrewPanelRoot(CrewTab);
+#[derive(Component)]
+struct TabBtn(CrewTab);
 #[derive(Component)]
 struct CloseBtn;
 #[derive(Component)]
@@ -53,23 +56,27 @@ fn sync_crew_panel(
     mut commands: Commands,
     screen: Res<State<AppScreen>>,
     sel: Res<Selection>,
-    existing: Query<Entity, With<CrewPanelRoot>>,
+    existing: Query<(Entity, &CrewPanelRoot)>,
     colonists: Query<(Entity, &Colonist)>,
 ) {
     let open = sel.crew_open && *screen.get() == AppScreen::Playing;
-    if !open {
-        for e in &existing {
-            commands.entity(e).despawn_recursive();
+    let tab = sel.crew_tab;
+    for (e, root) in &existing {
+        if open && root.0 == tab {
+            return;
         }
+        commands.entity(e).despawn_recursive();
+    }
+    if !open {
         return;
     }
-    if !existing.is_empty() {
-        return;
-    }
-    let width = NAME_W + (CELL_W + 6.0) * Job::ALL.len() as f32 + 32.0;
+    let width = match tab {
+        CrewTab::Priorities => NAME_W + (CELL_W + 6.0) * Job::ALL.len() as f32 + 32.0,
+        CrewTab::Schedule => PANEL_WIDTH,
+    };
     commands
         .spawn((
-            CrewPanelRoot,
+            CrewPanelRoot(tab),
             CrewUi,
             Interaction::default(),
             FocusPolicy::Block,
@@ -93,7 +100,21 @@ fn sync_crew_panel(
         .with_children(|p| {
             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() })
                 .with_children(|row| {
-                    row.spawn(text("EQUIPAGE : PRIORITES DES TACHES", 15.0, TEXT_GOLD));
+                    row.spawn(Node { column_gap: Val::Px(6.0), ..default() }).with_children(|tabs| {
+                        for (kind, label) in [(CrewTab::Priorities, "PRIORITES"), (CrewTab::Schedule, "EMPLOI DU TEMPS")] {
+                            let active = kind == tab;
+                            tabs.spawn((
+                                Button,
+                                TabBtn(kind),
+                                Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), ..default() },
+                                BackgroundColor(if active { Color::srgb(0.36, 0.21, 0.11) } else { Color::NONE }),
+                                BorderRadius::all(Val::Px(5.0)),
+                            ))
+                            .with_children(|b| {
+                                b.spawn(text(label, 14.0, if active { TEXT_GOLD } else { TEXT_MUTED }));
+                            });
+                        }
+                    });
                     row.spawn((
                         Button,
                         CloseBtn,
@@ -105,6 +126,11 @@ fn sync_crew_panel(
                         b.spawn(text("Fermer", 12.0, Color::WHITE));
                     });
                 });
+            if tab == CrewTab::Schedule {
+                let crew: Vec<_> = colonists.iter().map(|(e, c)| (e, short_name(c.name))).collect();
+                spawn_schedule(p, &crew);
+                return;
+            }
             p.spawn(text("Cliquez sur une case pour changer la priorite. Le niveau monte avec la pratique.", 11.5, TEXT_MUTED));
             p.spawn(Node { column_gap: Val::Px(18.0), ..default() }).with_children(|row| {
                 row.spawn(text("Vert : aime (moral +, apprend vite)", 11.5, LIKES));
@@ -164,7 +190,13 @@ fn handle_priority_clicks(
     mut colonists: Query<&mut Colonist>,
     cells: Query<(&Interaction, &PriorityCell), Changed<Interaction>>,
     close: Query<&Interaction, (Changed<Interaction>, With<CloseBtn>)>,
+    tabs: Query<(&Interaction, &TabBtn), Changed<Interaction>>,
 ) {
+    for (inter, tab) in &tabs {
+        if *inter == Interaction::Pressed {
+            sel.crew_tab = tab.0;
+        }
+    }
     for (inter, cell) in &cells {
         if *inter == Interaction::Pressed {
             if let Ok(mut c) = colonists.get_mut(cell.0) {

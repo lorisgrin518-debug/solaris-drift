@@ -286,6 +286,26 @@ mod tests {
         assert!(crew_member(app.world_mut(), "Iris Kalo").injured);
     }
 
+    #[test]
+    fn the_crew_follows_its_schedule_through_the_day() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let statuses = |app: &mut App| {
+            let world = app.world_mut();
+            let hour = world.resource::<ColonyState>().hour;
+            (hour, world.query::<&Colonist>().iter(world).map(|c| c.status).collect::<Vec<_>>())
+        };
+        run_hours(&mut app, 13.0);
+        let (hour, s) = statuses(&mut app);
+        assert!(s.iter().all(|s| *s == "Se detend"), "{hour} {s:?}");
+        run_hours(&mut app, 4.0);
+        let (hour, s) = statuses(&mut app);
+        assert!(s.iter().all(|s| s.contains("dormir") || s.contains("Dort")), "{hour} {s:?}");
+        run_hours(&mut app, 10.0);
+        let (hour, s) = statuses(&mut app);
+        assert!(s.iter().all(|s| !s.contains("Dort") && *s != "Se detend"), "{hour} {s:?}");
+    }
+
     /// Mesure d'équilibrage : une base de départ laissée seule doit tenir au moins un jour entier.
     #[test]
     fn starting_colony_survives_the_first_day() {

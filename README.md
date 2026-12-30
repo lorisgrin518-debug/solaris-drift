@@ -7,6 +7,7 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Interface** : ressources et portraits en haut, construction par catégories en bas (Camp, Énergie, Vivres, Production, Défense), alertes à droite, activité affichée au-dessus de chaque colon.
 - **Contrôle direct de l'équipage** : 4 survivants sélectionnables (portraits ou en 3D avec anneau cyan), ordres contextuels au clic droit (déplacement, récolte, assaut de nid, activation de monolithe) et marqueur visuel animé au sol.
 - **Compétences, traits & priorités** : chaque colon a 5 compétences qui progressent avec la pratique, des goûts (ce qu'il aime, déteste ou ne sait pas faire), un talent et 2 traits ; le bouton **Équipage** règle ses priorités (soigner, construire, réparer, cueillir, extraire).
+- **Emploi du temps** : une grille de 24 h par colon (travail, sommeil, détente, libre) à peindre dans **Équipage** ; la détente près du feu remonte le moral.
 - **Bâtiments dynamiques multi-pièces** : 14 bâtiments constructibles avec aperçu fantôme 3D, dégâts localisés, inclinaison structurelle, éjection de débris physiques, perte d'efficacité, effondrement en ruines et auto-réparation.
 - **Survie** : la faim et la soif à zéro font perdre de la santé, le moral règle la vitesse de travail, et les colons épuisés vont dormir à l'abri.
 - **Énergie & stockage** : les batteries se chargent le jour et alimentent la base la nuit ; chaque dépôt augmente le stock maximal ; les ruines se déblaient contre 30 % des matériaux.
