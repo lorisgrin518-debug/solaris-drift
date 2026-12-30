@@ -1,0 +1,261 @@
+use bevy::prelude::*;
+use rand::Rng;
+
+use crate::buildings::{BuildStatus, Building};
+use crate::state::{ground_pos, height_at, BuildingType, ColonyState, DamageBuildingEvent, TriggerRaidEvent};
+use crate::world::{AlienNest, SharedMaterials};
+
+pub struct FaunaPlugin;
+
+impl Plugin for FaunaPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PostStartup, spawn_peaceful_herds)
+            .add_systems(Update, (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostileKind {
+    Skitter,
+    Spitter,
+    Burrower,
+    Wasp,
+    Brute,
+    Golem,
+}
+
+impl HostileKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Skitter => "Trotteur cristallin",
+            Self::Spitter => "Cracheur acide",
+            Self::Burrower => "Fouisseur des dunes",
+            Self::Wasp => "Guepe solaire",
+            Self::Brute => "Broyeur des dunes",
+            Self::Golem => "Golem piezo",
+        }
+    }
+}
+
+#[derive(Component)]
+pub struct HostileCreature {
+    pub kind: HostileKind,
+    pub hp: f32,
+    pub speed: f32,
+    pub dmg: f32,
+    pub attack_cd: f32,
+}
+
+#[derive(Component)]
+pub struct PeacefulAnimal {
+    pub name: &'static str,
+    pub tamed: bool,
+    pub wander: Vec3,
+    pub speed: f32,
+}
+
+fn spawn_peaceful_herds(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    shared: Res<SharedMaterials>,
+) {
+    let camel_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.83, 0.64, 0.42), ..default() });
+    let fennec_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.91, 0.59, 0.25), ..default() });
+    let tort_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.31, 0.53, 0.47), ..default() });
+
+    let herds = [
+        ("Dromacristal", Vec3::new(-20.0, 0.0, -18.0), camel_mat.clone(), 2.4, 0.9),
+        ("Dromacristal", Vec3::new(-16.0, 0.0, -21.0), camel_mat, 2.4, 0.9),
+        ("Fennec solaire", Vec3::new(22.0, 0.0, 16.0), fennec_mat, 4.8, 0.5),
+        ("Carapace-prisme", Vec3::new(-25.0, 0.0, 19.0), tort_mat, 1.3, 0.8),
+    ];
+
+    for (name, p, mat, speed, scale) in herds {
+        let pos = ground_pos(p.x, p.z, 0.0);
+        commands
+            .spawn((
+                PeacefulAnimal { name, tamed: false, wander: pos, speed },
+                Transform::from_translation(pos),
+                Visibility::default(),
+            ))
+            .with_children(|ch| {
+                ch.spawn((
+                    Mesh3d(meshes.add(Cuboid::new(scale, scale * 0.7, scale * 1.5))),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(0.0, scale * 0.75, 0.0),
+                ));
+                ch.spawn((
+                    Mesh3d(meshes.add(Sphere::new(scale * 0.32))),
+                    MeshMaterial3d(shared.crystal.clone()),
+                    Transform::from_xyz(0.0, scale * 1.2, 0.0),
+                ));
+            });
+    }
+}
+
+fn spawn_hostile(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    kind: HostileKind,
+    origin: Vec3,
+) {
+    let (hp, speed, dmg, col, scale) = match kind {
+        HostileKind::Skitter => (35.0, 4.4, 5.0, Color::srgb(0.55, 0.16, 0.35), 0.75),
+        HostileKind::Spitter => (45.0, 3.2, 9.0, Color::srgb(0.30, 0.50, 0.16), 0.80),
+        HostileKind::Burrower => (65.0, 3.6, 11.0, Color::srgb(0.60, 0.38, 0.18), 0.95),
+        HostileKind::Wasp => (32.0, 5.8, 7.0, Color::srgb(0.92, 0.62, 0.14), 0.70),
+        HostileKind::Brute => (130.0, 2.2, 16.0, Color::srgb(0.28, 0.16, 0.12), 1.45),
+        HostileKind::Golem => (190.0, 1.7, 18.0, Color::srgb(0.14, 0.75, 0.72), 1.65),
+    };
+    let mut rng = rand::thread_rng();
+    let p = ground_pos(origin.x + rng.gen_range(-4.0..4.0), origin.z + rng.gen_range(-4.0..4.0), 0.5);
+    let mat = materials.add(StandardMaterial {
+        base_color: col,
+        emissive: if kind == HostileKind::Golem { LinearRgba::rgb(0.2, 1.4, 1.4) } else { LinearRgba::BLACK },
+        ..default()
+    });
+    commands.spawn((
+        HostileCreature { kind, hp, speed, dmg, attack_cd: 0.0 },
+        Mesh3d(meshes.add(Sphere::new(0.55 * scale))),
+        MeshMaterial3d(mat),
+        Transform::from_translation(p),
+    ));
+}
+
+fn update_resonance_and_raids(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut state: ResMut<ColonyState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut raid_evs: EventReader<TriggerRaidEvent>,
+    nests: Query<(&AlienNest, &Transform)>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt > 0.0 {
+        state.resonance = (state.resonance - dt / 10.0 * 0.4).clamp(0.0, 100.0);
+    }
+
+    let closest_nest = nests
+        .iter()
+        .filter(|(n, _)| n.alive)
+        .min_by(|(_, a), (_, b)| a.translation.length().total_cmp(&b.translation.length()))
+        .map(|(_, t)| t.translation);
+
+    let Some(nest_pos) = closest_nest else { return };
+    let mut rng = rand::thread_rng();
+    let pool = [
+        HostileKind::Skitter, HostileKind::Spitter, HostileKind::Burrower,
+        HostileKind::Wasp, HostileKind::Brute, HostileKind::Golem,
+    ];
+
+    let mut trigger_size: Option<(usize, String)> = None;
+    for ev in raid_evs.read() {
+        trigger_size = Some((ev.size, ev.label.clone()));
+    }
+    if state.resonance >= 75.0 && trigger_size.is_none() {
+        state.resonance -= 38.0;
+        trigger_size = Some((3 + state.day as usize, "ASSAUT DE RESONANCE".into()));
+    }
+
+    if let Some((count, label)) = trigger_size {
+        for _ in 0..count {
+            let kind = pool[rng.gen_range(0..pool.len())];
+            state.seen_species.insert(kind.name().into());
+            spawn_hostile(&mut commands, &mut meshes, &mut materials, kind, nest_pos);
+        }
+        state.log(format!("{label} : {count} creatures sortent du nid !"));
+    }
+}
+
+fn update_hostiles(
+    time: Res<Time>,
+    state: Res<ColonyState>,
+    mut dmg_ev: EventWriter<DamageBuildingEvent>,
+    mut hostiles: Query<(&mut HostileCreature, &mut Transform)>,
+    buildings: Query<(Entity, &Building, &Transform), Without<HostileCreature>>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt <= 0.0 { return; }
+
+    for (mut h, mut tr) in &mut hostiles {
+        h.attack_cd = (h.attack_cd - dt).max(0.0);
+        let target = buildings
+            .iter()
+            .filter(|(_, b, _)| b.status != BuildStatus::Ruined)
+            .min_by(|(_, _, a), (_, _, b)| {
+                a.translation.distance(tr.translation).total_cmp(&b.translation.distance(tr.translation))
+            });
+        let Some((b_ent, _, b_tr)) = target else { continue };
+        let diff = (b_tr.translation - tr.translation).with_y(0.0);
+        let dist = diff.length();
+        let reach = if h.kind == HostileKind::Spitter { 10.5 } else { 2.3 };
+        if dist > reach {
+            let d = diff / dist;
+            tr.translation += d * (h.speed * dt * 0.5).min(dist);
+            let hover = if h.kind == HostileKind::Wasp { 2.6 } else { 0.55 };
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover;
+        } else if h.attack_cd <= 0.0 {
+            dmg_ev.send(DamageBuildingEvent { target: b_ent, amount: h.dmg, from: tr.translation });
+            h.attack_cd = 1.25;
+        }
+    }
+}
+
+fn update_turrets(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut state: ResMut<ColonyState>,
+    mut buildings: Query<(&mut Building, &Transform)>,
+    mut hostiles: Query<(Entity, &mut HostileCreature, &Transform), Without<Building>>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt <= 0.0 { return; }
+
+    for (mut b, b_tr) in &mut buildings {
+        if b.kind != BuildingType::Turret { continue; }
+        let e = b.efficiency();
+        b.turret_cd = (b.turret_cd - dt).max(0.0);
+        if e <= 0.0 || b.turret_cd > 0.0 { continue; }
+        if let Some((h_ent, mut h, _)) = hostiles
+            .iter_mut()
+            .find(|(_, _, htr)| htr.translation.distance(b_tr.translation) < 20.0)
+        {
+            h.hp -= 15.0 * e;
+            b.turret_cd = 1.4 / e.max(0.35);
+            if h.hp <= 0.0 {
+                *state.kills.entry(h.kind.name().into()).or_insert(0) += 1;
+                state.crystal += 2.0;
+                commands.entity(h_ent).despawn();
+            }
+        }
+    }
+}
+
+fn update_peaceful(
+    time: Res<Time>,
+    state: Res<ColonyState>,
+    mut q: Query<(&mut PeacefulAnimal, &mut Transform)>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt <= 0.0 { return; }
+    let mut rng = rand::thread_rng();
+    for (mut a, mut tr) in &mut q {
+        if tr.translation.distance(a.wander) < 1.5 {
+            let nx = (tr.translation.x + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0);
+            let nz = (tr.translation.z + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0);
+            a.wander = ground_pos(nx, nz, 0.0);
+        }
+        let dir = (a.wander - tr.translation).with_y(0.0);
+        let d = dir.length();
+        if d > 0.2 {
+            tr.translation += (dir / d) * (a.speed * 0.4 * dt).min(d);
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z);
+            let look = tr.translation + dir / d;
+            let y = tr.translation.y;
+            tr.look_at(Vec3::new(look.x, y, look.z), Vec3::Y);
+        }
+    }
+}
