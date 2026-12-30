@@ -255,7 +255,7 @@ fn update_hostiles(
                 .iter_mut()
                 .find(|(c, ctr)| c.health > 0.0 && ctr.translation.distance(tr.translation) < 4.2)
             {
-                let dmg = h.dmg * col.armor.dmg_mult();
+                let dmg = h.dmg * col.armor.dmg_mult() * col.mods().damage_taken;
                 col.health = (col.health - dmg).max(0.0);
                 if rng.gen_bool(0.28) && !col.injured {
                     col.injured = true;

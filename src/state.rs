@@ -423,6 +423,7 @@ pub struct Selection {
     pub selected: Option<SelectedKind>,
     pub cursor_world: Option<Vec3>,
     pub crafting_open: bool,
+    pub crew_open: bool,
     pub open_category: Option<BuildCategory>,
 }
 

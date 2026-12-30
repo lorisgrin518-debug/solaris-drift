@@ -230,6 +230,62 @@ mod tests {
         assert_eq!(screen(&app), AppScreen::Playing);
     }
 
+    fn crew_member<'a>(world: &'a mut World, name: &str) -> Mut<'a, Colonist> {
+        world.query::<&mut Colonist>().iter_mut(world).find(|c| c.name == name).unwrap()
+    }
+
+    #[test]
+    fn the_doctor_treats_an_injured_crewmate_with_one_medkit() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let mut teo = crew_member(world, "Teo Marsh");
+        teo.injured = true;
+        teo.health = 30.0;
+        run_hours(&mut app, 4.0);
+        let world = app.world_mut();
+        assert_eq!(world.resource::<ColonyState>().meds, 1);
+        let teo = crew_member(world, "Teo Marsh");
+        assert!(!teo.injured && teo.health > 60.0);
+    }
+
+    #[test]
+    fn a_job_set_to_never_is_left_undone() {
+        use crate::skills::{Job, Priorities, Priority};
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.priorities = Priorities([Priority::Never; 5]);
+        }
+        for mut n in world.query::<&mut ResourceNode>().iter_mut(world) {
+            n.marked = true;
+        }
+        run_hours(&mut app, 4.0);
+        let world = app.world_mut();
+        assert_eq!(world.resource::<ColonyState>().harvested_count, 0);
+        crew_member(world, "Teo Marsh").priorities.0[Job::Mine as usize] = Priority::High;
+        run_hours(&mut app, 4.0);
+        assert!(app.world().resource::<ColonyState>().harvested_count > 0);
+    }
+
+    #[test]
+    fn an_incapable_colonist_never_does_the_job_even_at_high_priority() {
+        use crate::skills::{Priorities, Priority};
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.priorities = Priorities([Priority::Never; 5]);
+        }
+        // Teo est incapable de soigner
+        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
+        crew_member(world, "Iris Kalo").injured = true;
+        run_hours(&mut app, 4.0);
+        assert_eq!(app.world().resource::<ColonyState>().meds, 2);
+        assert!(crew_member(app.world_mut(), "Iris Kalo").injured);
+    }
+
     /// Mesure d'équilibrage : une base de départ laissée seule doit tenir au moins un jour entier.
     #[test]
     fn starting_colony_survives_the_first_day() {

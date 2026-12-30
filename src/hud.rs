@@ -7,6 +7,7 @@ use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
 use crate::icons::{Icon, Icons};
+use crate::skills::{Interest, Skill};
 use crate::state::{
     AppScreen, BuildCategory, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind, Selection, Weather,
 };
@@ -101,6 +102,7 @@ enum HudBtn {
     Speed(u8),
     Category(BuildCategory),
     Craft,
+    Crew,
     Alert,
     Menu,
 }
@@ -356,13 +358,14 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                     let mut entries: Vec<(HudBtn, Icon, &str)> =
                         BuildCategory::ALL.iter().map(|c| (HudBtn::Category(*c), category_icon(*c), c.name())).collect();
                     entries.push((HudBtn::Craft, Icon::Hammer, "Fabriquer"));
+                    entries.push((HudBtn::Crew, Icon::Crew, "Equipage"));
                     entries.push((HudBtn::Alert, Icon::Siren, "Alerte"));
                     for (btn, icon, label) in entries {
                         bar.spawn((
                             Button,
                             btn,
                             Node {
-                                width: Val::Px(82.0),
+                                width: Val::Px(76.0),
                                 padding: UiRect::vertical(Val::Px(5.0)),
                                 flex_direction: FlexDirection::Column,
                                 align_items: AlignItems::Center,
@@ -728,10 +731,19 @@ fn update_selection_panel(
                     ColonistOrder::ActivateMonolith(_) => "Activation monolithe",
                 };
                 let inj_lbl = if c.injured { " [BLESSE!]" } else { "" };
+                let skills: Vec<_> = Skill::ALL.iter().map(|s| format!("{} {}", s.name(), c.skills.level(*s))).collect();
+                let tastes: String = [(Interest::Likes, "Aime"), (Interest::Dislikes, "N'aime pas"), (Interest::Incapable, "Incapable")]
+                    .into_iter()
+                    .filter_map(|(kind, label)| {
+                        let names: Vec<_> = Skill::ALL.iter().filter(|s| c.skills.interest(**s) == kind).map(|s| s.name()).collect();
+                        (!names.is_empty()).then(|| format!("\n{label} : {}", names.join(", ")))
+                    })
+                    .collect();
+                let traits: Vec<_> = c.traits.iter().map(|t| format!("{} ({})", t.name(), t.desc())).collect();
                 info = format!(
-                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\nClic droit: deplacer / recolter / attaquer nid / activer monolithe",
+                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / attaquer nid / activer monolithe",
                     c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale,
-                    c.weapon.name(), c.armor.name()
+                    c.weapon.name(), c.armor.name(), skills.join(" | "), tastes, traits.join("\n")
                 );
                 show_action = Some("Mode Auto");
                 show_post = true;
@@ -853,6 +865,7 @@ fn update_build_menu(
             HudBtn::Speed(n) => !state.paused && state.speed == *n as f32,
             HudBtn::Category(c) => sel.open_category == Some(*c),
             HudBtn::Craft => sel.crafting_open,
+            HudBtn::Crew => sel.crew_open,
             HudBtn::Alert => state.alert,
             HudBtn::Menu => false,
         };
@@ -893,7 +906,15 @@ fn handle_hud_buttons(
                 sel.build_mode = None;
                 sel.open_category = if sel.open_category == Some(c) { None } else { Some(c) };
             }
-            HudBtn::Craft => sel.crafting_open = !sel.crafting_open,
+            // Les deux fenêtres occupent la même place : ouvrir l'une ferme l'autre
+            HudBtn::Craft => {
+                sel.crafting_open = !sel.crafting_open;
+                sel.crew_open = false;
+            }
+            HudBtn::Crew => {
+                sel.crew_open = !sel.crew_open;
+                sel.crafting_open = false;
+            }
             HudBtn::Alert => {
                 state.alert = !state.alert;
                 let msg = if state.alert { "ALERTE ACTIVEE : l'equipage rejoint ses postes !" } else { "Fin d'alerte." };

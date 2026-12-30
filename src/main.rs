@@ -2,6 +2,7 @@ mod atmosphere;
 mod buildings;
 mod camera;
 mod colonists;
+mod crew_panel;
 mod fauna;
 mod hud;
 mod icons;
@@ -9,6 +10,7 @@ mod outcome;
 mod props;
 mod session;
 mod shaders;
+mod skills;
 mod state;
 mod ui;
 mod ui_extras;
@@ -22,6 +24,7 @@ use atmosphere::AtmospherePlugin;
 use buildings::BuildingsPlugin;
 use camera::CameraPlugin;
 use colonists::ColonistsPlugin;
+use crew_panel::CrewPanelPlugin;
 use fauna::FaunaPlugin;
 use hud::HudPlugin;
 use outcome::OutcomePlugin;
@@ -68,6 +71,7 @@ fn main() {
             CameraPlugin,
             UiPlugin,
             HudPlugin,
+            CrewPanelPlugin,
             UiExtrasPlugin,
         ))
         .run();
