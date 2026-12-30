@@ -2,7 +2,7 @@ use bevy::pbr::{FogVolume, VolumetricLight};
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::state::{ColonyState, Weather};
+use crate::state::{AppScreen, ColonyState, Weather};
 
 pub struct AtmospherePlugin;
 
@@ -46,13 +46,14 @@ fn setup_lighting(mut commands: Commands) {
 
 fn update_atmosphere(
     time: Res<Time>,
+    screen: Res<State<AppScreen>>,
     mut state: ResMut<ColonyState>,
     mut clear_color: ResMut<ClearColor>,
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut fogs: Query<&mut DistanceFog>,
 ) {
-    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    let dt = if state.paused || *screen.get() != AppScreen::Playing { 0.0 } else { time.delta_secs() * state.speed };
     if dt > 0.0 {
         state.hour += dt / 10.0;
         if state.hour >= 24.0 {

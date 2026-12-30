@@ -16,13 +16,14 @@ use camera::CameraPlugin;
 use colonists::ColonistsPlugin;
 use fauna::FaunaPlugin;
 use shaders::ShadersPlugin;
-use state::{ColonyState, DamageBuildingEvent, Selection, TriggerRaidEvent};
+use state::{AppScreen, ColonyState, DamageBuildingEvent, Selection, TriggerRaidEvent};
 use ui::UiPlugin;
 use world::WorldPlugin;
 
 fn main() {
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.86, 0.66, 0.48)))
+        .init_state::<AppScreen>()
         .init_resource::<ColonyState>()
         .init_resource::<Selection>()
         .add_event::<DamageBuildingEvent>()

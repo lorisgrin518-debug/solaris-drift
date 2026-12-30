@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::buildings::{BuildStatus, Building};
-use crate::state::{ground_pos, height_at, BuildingType, ColonyState, DamageBuildingEvent, TriggerRaidEvent};
+use crate::state::{ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, TriggerRaidEvent};
 use crate::world::{AlienNest, SharedMaterials};
 
 pub struct FaunaPlugin;
@@ -10,7 +10,11 @@ pub struct FaunaPlugin;
 impl Plugin for FaunaPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_peaceful_herds)
-            .add_systems(Update, (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful));
+            .add_systems(
+                Update,
+                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful)
+                    .run_if(in_state(AppScreen::Playing)),
+            );
     }
 }
 
@@ -82,9 +86,16 @@ fn spawn_peaceful_herds(
             .with_children(|ch| {
                 ch.spawn((
                     Mesh3d(meshes.add(Cuboid::new(scale, scale * 0.7, scale * 1.5))),
-                    MeshMaterial3d(mat),
+                    MeshMaterial3d(mat.clone()),
                     Transform::from_xyz(0.0, scale * 0.75, 0.0),
                 ));
+                for (lx, lz) in [(-0.35, 0.45), (0.35, 0.45), (-0.35, -0.45), (0.35, -0.45)] {
+                    ch.spawn((
+                        Mesh3d(meshes.add(Cylinder::new(scale * 0.1, scale * 0.65))),
+                        MeshMaterial3d(mat.clone()),
+                        Transform::from_xyz(lx * scale, scale * 0.32, lz * scale),
+                    ));
+                }
                 ch.spawn((
                     Mesh3d(meshes.add(Sphere::new(scale * 0.32))),
                     MeshMaterial3d(shared.crystal.clone()),
@@ -102,26 +113,72 @@ fn spawn_hostile(
     origin: Vec3,
 ) {
     let (hp, speed, dmg, col, scale) = match kind {
-        HostileKind::Skitter => (35.0, 4.4, 5.0, Color::srgb(0.55, 0.16, 0.35), 0.75),
-        HostileKind::Spitter => (45.0, 3.2, 9.0, Color::srgb(0.30, 0.50, 0.16), 0.80),
-        HostileKind::Burrower => (65.0, 3.6, 11.0, Color::srgb(0.60, 0.38, 0.18), 0.95),
-        HostileKind::Wasp => (32.0, 5.8, 7.0, Color::srgb(0.92, 0.62, 0.14), 0.70),
-        HostileKind::Brute => (130.0, 2.2, 16.0, Color::srgb(0.28, 0.16, 0.12), 1.45),
-        HostileKind::Golem => (190.0, 1.7, 18.0, Color::srgb(0.14, 0.75, 0.72), 1.65),
+        HostileKind::Skitter => (35.0, 4.4, 5.0, Color::srgb(0.55, 0.16, 0.35), 0.85),
+        HostileKind::Spitter => (45.0, 3.2, 9.0, Color::srgb(0.30, 0.56, 0.16), 0.90),
+        HostileKind::Burrower => (65.0, 3.6, 11.0, Color::srgb(0.60, 0.38, 0.18), 1.05),
+        HostileKind::Wasp => (32.0, 5.8, 7.0, Color::srgb(0.92, 0.62, 0.14), 0.75),
+        HostileKind::Brute => (130.0, 2.2, 16.0, Color::srgb(0.28, 0.16, 0.12), 1.50),
+        HostileKind::Golem => (190.0, 1.7, 18.0, Color::srgb(0.14, 0.75, 0.72), 1.70),
     };
     let mut rng = rand::thread_rng();
-    let p = ground_pos(origin.x + rng.gen_range(-4.0..4.0), origin.z + rng.gen_range(-4.0..4.0), 0.5);
+    let p = ground_pos(origin.x + rng.gen_range(-4.0..4.0), origin.z + rng.gen_range(-4.0..4.0), 0.0);
     let mat = materials.add(StandardMaterial {
         base_color: col,
-        emissive: if kind == HostileKind::Golem { LinearRgba::rgb(0.2, 1.4, 1.4) } else { LinearRgba::BLACK },
+        emissive: if kind == HostileKind::Golem { LinearRgba::rgb(0.25, 1.6, 1.5) } else { LinearRgba::BLACK },
+        perceptual_roughness: 0.6,
         ..default()
     });
-    commands.spawn((
-        HostileCreature { kind, hp, speed, dmg, attack_cd: 0.0 },
-        Mesh3d(meshes.add(Sphere::new(0.55 * scale))),
-        MeshMaterial3d(mat),
-        Transform::from_translation(p),
-    ));
+    let eye_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.75, 0.2),
+        emissive: LinearRgba::rgb(4.0, 1.8, 0.2),
+        ..default()
+    });
+    let leg_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.2, 0.12, 0.10), ..default() });
+
+    commands
+        .spawn((
+            HostileCreature { kind, hp, speed, dmg, attack_cd: 0.0 },
+            Transform::from_translation(p),
+            Visibility::default(),
+        ))
+        .with_children(|ch| {
+            // Corps articulé + tête + yeux lumineux
+            ch.spawn((
+                Mesh3d(meshes.add(Cuboid::new(0.7 * scale, 0.45 * scale, 1.15 * scale))),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.55 * scale, 0.0),
+            ));
+            ch.spawn((
+                Mesh3d(meshes.add(Sphere::new(0.28 * scale))),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, 0.62 * scale, 0.62 * scale),
+            ));
+            ch.spawn((
+                Mesh3d(meshes.add(Sphere::new(0.11 * scale))),
+                MeshMaterial3d(eye_mat),
+                Transform::from_xyz(0.0, 0.72 * scale, 0.85 * scale),
+            ));
+            if kind == HostileKind::Wasp {
+                // Ailes pour les Guêpes solaires
+                for s in [-1.0_f32, 1.0] {
+                    ch.spawn((
+                        Mesh3d(meshes.add(Cuboid::new(1.1 * scale, 0.04, 0.42 * scale))),
+                        MeshMaterial3d(mat.clone()),
+                        Transform::from_xyz(s * 0.72 * scale, 0.82 * scale, 0.0),
+                    ));
+                }
+            } else {
+                // 4 pattes pour les créatures terrestres
+                for (lx, lz) in [(-0.45, 0.35), (0.45, 0.35), (-0.45, -0.35), (0.45, -0.35)] {
+                    ch.spawn((
+                        Mesh3d(meshes.add(Cone::new(0.09 * scale, 0.72 * scale))),
+                        MeshMaterial3d(leg_mat.clone()),
+                        Transform::from_xyz(lx * scale, 0.32 * scale, lz * scale)
+                            .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
+                    ));
+                }
+            }
+        });
 }
 
 fn update_resonance_and_raids(

@@ -4,6 +4,14 @@ use std::collections::{HashMap, HashSet};
 
 pub const MAP_HALF: f32 = 110.0;
 
+#[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AppScreen {
+    #[default]
+    MainMenu,
+    Playing,
+    Paused,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Weather {
     Clear,
@@ -31,29 +39,49 @@ pub enum BuildingType {
 }
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 15] = [
-        Self::Solar, Self::Battery, Self::Pylon, Self::Shelter, Self::Condenser,
-        Self::Campfire, Self::Depot, Self::Collector, Self::Wall, Self::Turret,
-        Self::Absorber, Self::Farm, Self::Kitchen, Self::Medbay, Self::Workshop,
+    pub const ALL: [BuildingType; 12] = [
+        Self::Shelter, Self::Condenser, Self::Solar, Self::Battery,
+        Self::Campfire, Self::Depot, Self::Collector, Self::Farm,
+        Self::Wall, Self::Turret, Self::Absorber, Self::Medbay,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Solar => "Panneau solaire",
             Self::Battery => "Batterie",
-            Self::Pylon => "Pylone relais",
+            Self::Pylon => "Pylone",
             Self::Shelter => "Abri d'ombre",
             Self::Condenser => "Condenseur",
             Self::Campfire => "Feu de camp",
             Self::Depot => "Depot",
             Self::Collector => "Collecteur",
-            Self::Wall => "Mur de basalte",
-            Self::Turret => "Tourelle prisme",
+            Self::Wall => "Mur basalte",
+            Self::Turret => "Tourelle",
             Self::Absorber => "Absorbeur",
             Self::Farm => "Ombriere",
             Self::Kitchen => "Cuisine",
             Self::Medbay => "Infirmerie",
             Self::Workshop => "Atelier",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            Self::Solar => "Produit 18W le jour (pic en eruption)",
+            Self::Battery => "Stocke 120Wh pour la nuit",
+            Self::Pylon => "Etend le reseau electrique",
+            Self::Shelter => "Repos a l'ombre + protection chaleur",
+            Self::Condenser => "Produit de l'eau (4W)",
+            Self::Campfire => "Moral + chaleur nocturne",
+            Self::Depot => "Stockage central de ressources",
+            Self::Collector => "Science + cristaux + 6W (bruyant)",
+            Self::Wall => "Bloque la faune hostile",
+            Self::Turret => "Defense auto contre la faune (6W)",
+            Self::Absorber => "Reduit la Resonance du desert (5W)",
+            Self::Farm => "Cultive de la nourriture",
+            Self::Kitchen => "Cuisine des repas chauds (3W)",
+            Self::Medbay => "Soigne les colons blesses (4W)",
+            Self::Workshop => "Fabrique equipement et soins (5W)",
         }
     }
 
@@ -147,6 +175,8 @@ pub struct ColonyState {
     pub power_gen: f32,
     pub power_use: f32,
     pub monoliths_active: u32,
+    pub built_count: u32,
+    pub harvested_count: u32,
     pub seen_species: HashSet<String>,
     pub kills: HashMap<String, u32>,
     pub logs: Vec<String>,
@@ -164,29 +194,34 @@ impl Default for ColonyState {
             temp_c: 26.0,
             resonance: 10.0,
             alert: false,
-            scrap: 45.0,
-            stone: 25.0,
-            crystal: 10.0,
-            water: 32.0,
-            food: 30.0,
+            scrap: 55.0,
+            stone: 35.0,
+            crystal: 15.0,
+            water: 35.0,
+            food: 35.0,
             meals: 4,
             meds: 2,
             science: 0.0,
-            power_gen: 0.0,
-            power_use: 0.0,
+            power_gen: 18.0,
+            power_use: 4.0,
             monoliths_active: 0,
+            built_count: 0,
+            harvested_count: 0,
             seen_species: HashSet::new(),
             kills: HashMap::new(),
-            logs: vec!["Atterrissage force sur Khepri-IV. Survivez !".into()],
+            logs: vec![
+                "Atterrissage force sur Khepri-IV !".into(),
+                "Selectionnez un colon a gauche ou en 3D, puis clic droit pour donner un ordre.".into(),
+            ],
         }
     }
 }
 
 impl ColonyState {
     pub fn log(&mut self, msg: impl Into<String>) {
-        let entry = format!("J{} {:02}h - {}", self.day, self.hour as u32, msg.into());
+        let entry = format!("J{} {:02}h | {}", self.day, self.hour as u32, msg.into());
         self.logs.insert(0, entry);
-        self.logs.truncate(7);
+        self.logs.truncate(6);
     }
 
     pub fn is_night(&self) -> bool {
@@ -203,12 +238,34 @@ impl ColonyState {
         self.crystal -= cost.2;
         self.water -= cost.3;
     }
+
+    pub fn current_objective(&self) -> &'static str {
+        if self.harvested_count < 2 {
+            "1. Recolter des ressources (clic droit sur un filon ou laisser vos colons travailler)"
+        } else if self.built_count < 1 {
+            "2. Construire un batiment (choisir dans la barre en bas puis clic gauche au sol)"
+        } else if self.monoliths_active < 3 {
+            "3. Explorer la carte et activer les 3 Monolithes anciens (ou purger un nid)"
+        } else {
+            "Relais orbital actif ! Vous avez maitrise Khepri-IV."
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SelectedKind {
+    Colonist(Entity),
+    Building(Entity),
+    Resource(Entity),
+    Nest(Entity),
+    Monolith(Entity),
 }
 
 #[derive(Resource, Default)]
 pub struct Selection {
     pub build_mode: Option<BuildingType>,
-    pub selected: Option<Entity>,
+    pub selected: Option<SelectedKind>,
+    pub cursor_world: Option<Vec3>,
 }
 
 #[derive(Event)]
@@ -251,7 +308,6 @@ pub fn height_at(x: f32, z: f32) -> f32 {
     h += (x * 0.05 + z * 0.02).sin() * 1.5;
     let d = x.hypot(z);
     h *= (0.25 + d / 40.0).min(1.0);
-    // Bassin doux pour l'oasis cristalline en (-18, 12)
     let od = (x + 18.0).hypot(z - 12.0);
     if od < 9.0 {
         h -= (1.0 - od / 9.0) * 1.1;

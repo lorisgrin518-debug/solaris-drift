@@ -1,16 +1,26 @@
 use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
-use crate::state::{ground_pos, height_at, ColonyState};
-use crate::world::{NodeKind, ResourceNode, SharedMaterials};
+use crate::state::{ground_pos, height_at, AppScreen, ColonyState, SelectedKind, Selection, TriggerRaidEvent};
+use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode, SharedMaterials};
 
 pub struct ColonistsPlugin;
 
 impl Plugin for ColonistsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_colonists)
-            .add_systems(Update, update_colonists);
+            .add_systems(Update, update_selection_rings)
+            .add_systems(Update, update_colonists.run_if(in_state(AppScreen::Playing)));
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ColonistOrder {
+    Auto,
+    MoveTo(Vec3),
+    Harvest(Entity),
+    AttackNest(Entity),
+    ActivateMonolith(Entity),
 }
 
 #[derive(Component)]
@@ -23,9 +33,14 @@ pub struct Colonist {
     pub rest: f32,
     pub morale: f32,
     pub post: Vec3,
+    pub order: ColonistOrder,
+    pub status: &'static str,
     pub work_timer: f32,
     pub walk_phase: f32,
 }
+
+#[derive(Component)]
+pub struct ColonistRing(pub Entity);
 
 fn spawn_colonists(
     mut commands: Commands,
@@ -48,6 +63,12 @@ fn spawn_colonists(
         base_color: Color::srgb(0.18, 0.16, 0.18),
         ..default()
     });
+    let ring_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.25, 0.96, 0.91),
+        emissive: LinearRgba::rgb(0.6, 3.0, 2.8),
+        unlit: true,
+        ..default()
+    });
 
     for (i, (name, role, col)) in crew.iter().enumerate() {
         let a = i as f32 * 1.57;
@@ -57,7 +78,7 @@ fn spawn_colonists(
             perceptual_roughness: 0.6,
             ..default()
         });
-        commands
+        let c_ent = commands
             .spawn((
                 Colonist {
                     name,
@@ -68,21 +89,45 @@ fn spawn_colonists(
                     rest: 90.0,
                     morale: 75.0,
                     post: pos,
+                    order: ColonistOrder::Auto,
+                    status: "Pret",
                     work_timer: 0.0,
                     walk_phase: i as f32,
                 },
                 Transform::from_translation(pos),
                 Visibility::default(),
             ))
-            .with_children(|p| {
-                // Jambes + Torse + Casque + Visière lumineuse + Sac à dos
-                p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(-0.14, 0.31, 0.0)));
-                p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.14, 0.31, 0.0)));
-                p.spawn((Mesh3d(meshes.add(Cuboid::new(0.48, 0.62, 0.30))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.0, 0.92, 0.0)));
-                p.spawn((Mesh3d(meshes.add(Sphere::new(0.24))), MeshMaterial3d(head_mat.clone()), Transform::from_xyz(0.0, 1.48, 0.0)));
-                p.spawn((Mesh3d(meshes.add(Cuboid::new(0.32, 0.11, 0.10))), MeshMaterial3d(shared.crystal.clone()), Transform::from_xyz(0.0, 1.50, 0.19)));
-                p.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.42, 0.22))), MeshMaterial3d(shared.scrap.clone()), Transform::from_xyz(0.0, 0.96, -0.24)));
-            });
+            .id();
+
+        commands.entity(c_ent).with_children(|p| {
+            // Anneau de sélection 3D lumineux au pied du colon
+            p.spawn((
+                ColonistRing(c_ent),
+                Mesh3d(meshes.add(Torus::new(0.55, 0.68))),
+                MeshMaterial3d(ring_mat.clone()),
+                Transform::from_xyz(0.0, 0.08, 0.0),
+                Visibility::Hidden,
+            ));
+            // Jambes + Torse + Épaulières + Bras + Casque + Visière lumineuse + Sac à dos
+            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(-0.14, 0.31, 0.0)));
+            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.14, 0.31, 0.0)));
+            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.48, 0.62, 0.30))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.0, 0.92, 0.0)));
+            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(-0.31, 0.90, 0.05)));
+            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.31, 0.90, 0.05)));
+            p.spawn((Mesh3d(meshes.add(Sphere::new(0.24))), MeshMaterial3d(head_mat.clone()), Transform::from_xyz(0.0, 1.48, 0.0)));
+            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.32, 0.11, 0.10))), MeshMaterial3d(shared.crystal.clone()), Transform::from_xyz(0.0, 1.50, 0.19)));
+            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.42, 0.22))), MeshMaterial3d(shared.scrap.clone()), Transform::from_xyz(0.0, 0.96, -0.24)));
+        });
+    }
+}
+
+fn update_selection_rings(
+    sel: Res<Selection>,
+    mut rings: Query<(&ColonistRing, &mut Visibility)>,
+) {
+    for (ring, mut vis) in &mut rings {
+        let is_sel = sel.selected == Some(SelectedKind::Colonist(ring.0));
+        *vis = if is_sel { Visibility::Visible } else { Visibility::Hidden };
     }
 }
 
@@ -90,22 +135,28 @@ fn update_colonists(
     mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
+    mut raid_ev: EventWriter<TriggerRaidEvent>,
     mut colonists: Query<(&mut Colonist, &mut Transform)>,
     mut buildings: Query<(Entity, &mut Building, &Transform), Without<Colonist>>,
     mut parts: Query<(&mut BuildingPart, &mut Visibility)>,
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform), (Without<Colonist>, Without<Building>)>,
+    mut nests: Query<(&mut AlienNest, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>)>,
+    mut monoliths: Query<(&mut Monolith, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>, Without<AlienNest>)>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
     let hours = dt / 10.0;
 
     for (mut c, mut tr) in &mut colonists {
-        if c.health <= 0.0 { continue; }
+        if c.health <= 0.0 {
+            c.status = "Decede";
+            continue;
+        }
         // Besoins vitaux
         let heat = if state.temp_c > 35.0 { 1.6 } else { 1.0 };
-        c.water = (c.water - 3.8 * heat * hours).max(0.0);
-        c.food = (c.food - 2.8 * hours).max(0.0);
-        c.rest = (c.rest - 3.5 * hours).max(0.0);
+        c.water = (c.water - 3.6 * heat * hours).max(0.0);
+        c.food = (c.food - 2.6 * hours).max(0.0);
+        c.rest = (c.rest - 3.2 * hours).max(0.0);
 
         if c.water < 30.0 && state.water >= 4.0 {
             state.water -= 4.0;
@@ -115,18 +166,124 @@ fn update_colonists(
             if state.meals > 0 { state.meals -= 1; c.food = (c.food + 80.0).min(100.0); c.morale = (c.morale + 10.0).min(100.0); }
             else { state.food -= 4.0; c.food = (c.food + 60.0).min(100.0); }
         }
-        if c.rest < 20.0 {
-            c.rest = (c.rest + 18.0 * hours).min(100.0);
+        if c.rest < 18.0 && c.order == ColonistOrder::Auto {
+            c.status = "Se repose";
+            c.rest = (c.rest + 20.0 * hours).min(100.0);
             continue;
         }
 
-        // Mode Alerte 1 clic : retour au poste défensif
+        // Mode Alerte 1 clic : retour immédiat au poste défensif
         if state.alert {
-            move_toward(&mut tr, c.post, 3.6 * dt, &mut c.walk_phase);
+            c.status = "Poste defensif";
+            move_toward(&mut tr, c.post, 3.8 * dt, &mut c.walk_phase);
             continue;
         }
 
-        // IA à regroupement spatial : 1) Construire chantier proche, 2) Auto-réparer bâtiment abîmé, 3) Récolter nœud marqué
+        // --- Ordres directs du joueur (clic droit) ---
+        match c.order {
+            ColonistOrder::MoveTo(goal) => {
+                c.status = "En deplacement";
+                if tr.translation.distance(goal) > 0.7 {
+                    move_toward(&mut tr, goal, 3.8 * dt, &mut c.walk_phase);
+                } else {
+                    c.order = ColonistOrder::Auto;
+                    c.status = "Pret";
+                }
+                continue;
+            }
+            ColonistOrder::Harvest(n_ent) => {
+                if let Ok((_, mut n, ntr)) = nodes.get_mut(n_ent) {
+                    n.marked = true;
+                    c.status = "Recolte (ordre)";
+                    let n_pos = ntr.translation;
+                    if tr.translation.distance(n_pos) > 2.3 {
+                        move_toward(&mut tr, n_pos, 3.4 * dt, &mut c.walk_phase);
+                    } else {
+                        c.work_timer += dt;
+                        if c.work_timer >= 3.5 {
+                            c.work_timer = 0.0;
+                            let take = n.amount.min(6.0);
+                            n.amount -= take;
+                            state.harvested_count += 1;
+                            match n.kind {
+                                NodeKind::Scrap => { state.scrap += take; state.resonance += 0.4; }
+                                NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
+                                NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
+                                NodeKind::Cactus => { state.water += 3.5; state.food += 3.5; }
+                            }
+                            state.resonance = state.resonance.min(100.0);
+                            if n.amount <= 0.0 {
+                                commands.entity(n_ent).despawn();
+                                c.order = ColonistOrder::Auto;
+                            }
+                        }
+                    }
+                } else {
+                    c.order = ColonistOrder::Auto;
+                }
+                continue;
+            }
+            ColonistOrder::AttackNest(nest_ent) => {
+                if let Ok((mut nest, ntr)) = nests.get_mut(nest_ent) {
+                    if !nest.alive {
+                        c.order = ColonistOrder::Auto;
+                        continue;
+                    }
+                    c.status = "Attaque nid";
+                    if tr.translation.distance(ntr.translation) > 9.0 {
+                        move_toward(&mut tr, ntr.translation, 3.4 * dt, &mut c.walk_phase);
+                    } else {
+                        c.work_timer += dt;
+                        if c.work_timer >= 1.1 {
+                            c.work_timer = 0.0;
+                            nest.hp = (nest.hp - 18.0).max(0.0);
+                            if nest.hp <= 0.0 {
+                                nest.alive = false;
+                                state.resonance = (state.resonance - 25.0).max(0.0);
+                                state.crystal += 25.0;
+                                state.log("Nid detruit ! Secteur pacifie (+25 cristaux)");
+                                c.order = ColonistOrder::Auto;
+                            }
+                        }
+                    }
+                } else {
+                    c.order = ColonistOrder::Auto;
+                }
+                continue;
+            }
+            ColonistOrder::ActivateMonolith(m_ent) => {
+                if let Ok((mut mono, mtr)) = monoliths.get_mut(m_ent) {
+                    if mono.active {
+                        c.order = ColonistOrder::Auto;
+                        continue;
+                    }
+                    c.status = "Active monolithe";
+                    if tr.translation.distance(mtr.translation) > 3.5 {
+                        move_toward(&mut tr, mtr.translation, 3.4 * dt, &mut c.walk_phase);
+                    } else {
+                        mono.progress = (mono.progress + dt / 10.0).min(1.0);
+                        if mono.progress >= 1.0 {
+                            mono.active = true;
+                            state.monoliths_active += 1;
+                            state.resonance = (state.resonance + 25.0).min(100.0);
+                            let active_count = state.monoliths_active;
+                            state.log(format!("{} active ({}/3) !", mono.name, active_count));
+                            raid_ev.send(TriggerRaidEvent {
+                                size: 3 + state.monoliths_active as usize * 2,
+                                label: format!("EVEIL {}", mono.name.to_uppercase()),
+                            });
+                            c.order = ColonistOrder::Auto;
+                        }
+                    }
+                } else {
+                    c.order = ColonistOrder::Auto;
+                }
+                continue;
+            }
+            ColonistOrder::Auto => {}
+        }
+
+        // --- IA autonome à regroupement spatial ---
         let mut target_b: Option<(Entity, Vec3, bool)> = None;
         let mut best_d = f32::MAX;
         for (ent, b, btr) in &buildings {
@@ -142,19 +299,21 @@ fn update_colonists(
         }
 
         if let Some((b_ent, b_pos, is_build)) = target_b {
+            c.status = if is_build { "Construit" } else { "Repare" };
             if tr.translation.distance(b_pos) > 2.5 {
-                move_toward(&mut tr, b_pos, 3.2 * dt, &mut c.walk_phase);
+                move_toward(&mut tr, b_pos, 3.3 * dt, &mut c.walk_phase);
             } else if let Ok((_, mut b, _)) = buildings.get_mut(b_ent) {
                 if is_build {
-                    b.progress = (b.progress + dt * 0.22).min(1.0);
+                    b.progress = (b.progress + dt * 0.25).min(1.0);
                     b.hp = (b.max_hp * b.progress).max(1.0);
                     if b.progress >= 1.0 {
                         b.status = BuildStatus::Built;
                         b.hp = b.max_hp;
+                        state.built_count += 1;
                         state.log(format!("{} termine !", b.kind.name()));
                     }
                 } else {
-                    let amt = dt * 12.0;
+                    let amt = dt * 14.0;
                     b.hp = (b.hp + amt).min(b.max_hp);
                     b.tilt *= 0.92;
                     state.scrap = (state.scrap - amt / 25.0).max(0.0);
@@ -185,15 +344,17 @@ fn update_colonists(
             }
         }
         if let Some((n_ent, n_pos)) = best_node {
+            c.status = "Recolte";
             if tr.translation.distance(n_pos) > 2.2 {
-                move_toward(&mut tr, n_pos, 3.0 * dt, &mut c.walk_phase);
+                move_toward(&mut tr, n_pos, 3.1 * dt, &mut c.walk_phase);
             } else {
                 c.work_timer += dt;
-                if c.work_timer >= 4.0 {
+                if c.work_timer >= 3.8 {
                     c.work_timer = 0.0;
                     if let Ok((_, mut n, _)) = nodes.get_mut(n_ent) {
                         let take = n.amount.min(5.0);
                         n.amount -= take;
+                        state.harvested_count += 1;
                         match n.kind {
                             NodeKind::Scrap => { state.scrap += take; state.resonance += 0.4; }
                             NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
@@ -207,6 +368,8 @@ fn update_colonists(
                     }
                 }
             }
+        } else {
+            c.status = "En veille";
         }
     }
 }
@@ -220,6 +383,7 @@ fn move_toward(tr: &mut Transform, goal: Vec3, step: f32, phase: &mut f32) {
         *phase += step * 3.0;
         tr.translation.y = height_at(tr.translation.x, tr.translation.z) + phase.sin().abs() * 0.06;
         let look = tr.translation + d;
-        tr.look_at(Vec3::new(look.x, tr.translation.y, look.z), Vec3::Y);
+        let y = tr.translation.y;
+        tr.look_at(Vec3::new(look.x, y, look.z), Vec3::Y);
     }
 }

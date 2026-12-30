@@ -4,15 +4,25 @@ use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
 
 use crate::buildings::{spawn_building, Building};
-use crate::state::{height_at, ColonyState, DamageBuildingEvent, Selection, TriggerRaidEvent, MAP_HALF};
-use crate::world::SharedMaterials;
+use crate::colonists::{Colonist, ColonistOrder};
+use crate::state::{
+    ground_pos, height_at, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
+    TriggerRaidEvent, MAP_HALF,
+};
+use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
 
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_camera)
-            .add_systems(Update, (control_camera, handle_shortcuts, handle_world_clicks));
+        app.add_systems(Startup, (setup_camera, setup_build_ghost))
+            .add_systems(Update, orbit_menu_camera.run_if(in_state(AppScreen::MainMenu)))
+            .add_systems(Update, toggle_pause_key)
+            .add_systems(
+                Update,
+                (control_camera, update_build_ghost, handle_shortcuts, handle_world_clicks)
+                    .run_if(in_state(AppScreen::Playing)),
+            );
     }
 }
 
@@ -24,11 +34,14 @@ pub struct RtsCamera {
     pub pitch: f32,
 }
 
+#[derive(Component)]
+pub struct BuildGhost;
+
 fn setup_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         Camera { hdr: true, ..default() },
-        Msaa::Off, // Requis par ScreenSpaceAmbientOcclusion dans Bevy 0.15
+        Msaa::Off,
         ScreenSpaceAmbientOcclusion::default(),
         Bloom::NATURAL,
         VolumetricFog {
@@ -43,12 +56,69 @@ fn setup_camera(mut commands: Commands) {
         },
         RtsCamera {
             target: Vec3::ZERO,
-            dist: 44.0,
+            dist: 42.0,
             yaw: 0.7,
-            pitch: 0.92,
+            pitch: 0.85,
         },
-        Transform::from_xyz(22.0, 34.0, 26.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(22.0, 32.0, 26.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+fn setup_build_ghost(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.spawn((
+        BuildGhost,
+        Mesh3d(meshes.add(Cylinder::new(1.8, 0.25))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.25, 0.98, 0.65, 0.45),
+            emissive: LinearRgba::rgb(0.2, 1.5, 1.0),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        })),
+        Transform::default(),
+        Visibility::Hidden,
+    ));
+}
+
+/// Caméra cinématique qui tourne lentement au-dessus du camp sur le Menu Principal.
+fn orbit_menu_camera(time: Res<Time>, mut q: Query<(&mut RtsCamera, &mut Transform)>) {
+    let Ok((mut cam, mut tr)) = q.get_single_mut() else { return };
+    cam.yaw += time.delta_secs() * 0.12;
+    let target = Vec3::new(-4.0, height_at(-4.0, 2.0), 2.0);
+    let dist = 48.0;
+    let pitch = 0.62_f32;
+    tr.translation = target
+        + Vec3::new(
+            cam.yaw.sin() * pitch.cos() * dist,
+            pitch.sin() * dist,
+            cam.yaw.cos() * pitch.cos() * dist,
+        );
+    tr.look_at(target, Vec3::Y);
+}
+
+fn toggle_pause_key(
+    keys: Res<ButtonInput<KeyCode>>,
+    screen: Res<State<AppScreen>>,
+    mut next: ResMut<NextState<AppScreen>>,
+    mut sel: ResMut<Selection>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) { return; }
+    match screen.get() {
+        AppScreen::Playing => {
+            if sel.build_mode.is_some() || sel.selected.is_some() {
+                sel.build_mode = None;
+                sel.selected = None;
+            } else {
+                next.set(AppScreen::Paused);
+            }
+        }
+        AppScreen::Paused => next.set(AppScreen::Playing),
+        AppScreen::MainMenu => {}
+    }
 }
 
 fn control_camera(
@@ -90,10 +160,40 @@ fn control_camera(
     tr.look_at(cam.target, Vec3::Y);
 }
 
+fn ray_ground(windows: &Query<&Window>, cams: &Query<(&Camera, &GlobalTransform), With<RtsCamera>>) -> Option<Vec3> {
+    let win = windows.get_single().ok()?;
+    let cursor = win.cursor_position()?;
+    let (cam, cam_tr) = cams.get_single().ok()?;
+    let ray = cam.viewport_to_world(cam_tr, cursor).ok()?;
+    if ray.direction.y.abs() < 0.001 { return None; }
+    let t = (-1.5 - ray.origin.y) / ray.direction.y;
+    if t <= 0.0 { return None; }
+    let p = ray.origin + ray.direction * t;
+    Some(ground_pos(p.x, p.z, 0.0))
+}
+
+fn update_build_ghost(
+    windows: Query<&Window>,
+    cams: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
+    mut sel: ResMut<Selection>,
+    mut ghost: Query<(&mut Transform, &mut Visibility), With<BuildGhost>>,
+) {
+    sel.cursor_world = ray_ground(&windows, &cams);
+    let Ok((mut tr, mut vis)) = ghost.get_single_mut() else { return };
+    if let (Some(kind), Some(pos)) = (sel.build_mode, sel.cursor_world) {
+        tr.translation = pos + Vec3::Y * 0.15;
+        let s = kind.radius() / 1.8;
+        tr.scale = Vec3::new(s, 1.0, s);
+        *vis = Visibility::Visible;
+    } else {
+        *vis = Visibility::Hidden;
+    }
+}
+
 fn handle_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<ColonyState>,
-    mut sel: ResMut<Selection>,
+    sel: Res<Selection>,
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut raid_ev: EventWriter<TriggerRaidEvent>,
     buildings: Query<(Entity, &Transform), With<Building>>,
@@ -102,17 +202,15 @@ fn handle_shortcuts(
     if keys.just_pressed(KeyCode::Digit1) { state.paused = false; state.speed = 1.0; }
     if keys.just_pressed(KeyCode::Digit2) { state.paused = false; state.speed = 2.0; }
     if keys.just_pressed(KeyCode::Digit3) { state.paused = false; state.speed = 4.0; }
-    if keys.just_pressed(KeyCode::Escape) { sel.build_mode = None; sel.selected = None; }
-    // Touche I : simule un impact dynamique sur le bâtiment sélectionné (ou le plus proche du centre)
     if keys.just_pressed(KeyCode::KeyI) {
-        let target = sel.selected
-            .and_then(|e| buildings.get(e).ok())
-            .or_else(|| buildings.iter().next());
+        let target = match sel.selected {
+            Some(SelectedKind::Building(e)) => buildings.get(e).ok(),
+            _ => buildings.iter().next(),
+        };
         if let Some((ent, tr)) = target {
             dmg_ev.send(DamageBuildingEvent { target: ent, amount: 28.0, from: tr.translation + Vec3::new(3.0, 0.0, 1.0) });
         }
     }
-    // Touche K : déclenche un assaut de test depuis le nid le plus proche
     if keys.just_pressed(KeyCode::KeyK) {
         raid_ev.send(TriggerRaidEvent { size: 4, label: "ASSAUT TEST".into() });
     }
@@ -127,39 +225,72 @@ fn handle_world_clicks(
     mut sel: ResMut<Selection>,
     mut meshes: ResMut<Assets<Mesh>>,
     shared: Res<SharedMaterials>,
+    mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
     buildings: Query<(Entity, &Transform), With<Building>>,
+    mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
+    nests: Query<(Entity, &Transform), With<AlienNest>>,
+    monoliths: Query<(Entity, &Transform), With<Monolith>>,
     ui_interactions: Query<&Interaction>,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) { return; }
-    // Ignore le clic si la souris survole un bouton du HUD
     if ui_interactions.iter().any(|i| *i != Interaction::None) { return; }
+    let Some(hit) = ray_ground(&windows, &cams) else { return };
 
-    let Ok(win) = windows.get_single() else { return };
-    let Some(cursor) = win.cursor_position() else { return };
-    let Ok((cam, cam_tr)) = cams.get_single() else { return };
-    let Ok(ray) = cam.viewport_to_world(cam_tr, cursor) else { return };
-
-    // Intersection approximative avec le plan moyen y = -1.5 puis projection sur height_at
-    if ray.direction.y.abs() < 0.001 { return; }
-    let t = (-1.5 - ray.origin.y) / ray.direction.y;
-    if t <= 0.0 { return; }
-    let hit = ray.origin + ray.direction * t;
-
-    if let Some(kind) = sel.build_mode {
-        let cost = kind.cost();
-        if state.can_afford(cost) {
-            state.pay(cost);
-            spawn_building(&mut commands, &mut meshes, &shared, kind, hit.x, hit.z, false);
-            state.log(format!("Chantier {} lance.", kind.name()));
-            sel.build_mode = None;
+    // --- CLIC GAUCHE : poser bâtiment OU sélectionner (Colon > Bâtiment > Monolithe > Nid > Ressource) ---
+    if mouse.just_pressed(MouseButton::Left) {
+        if let Some(kind) = sel.build_mode {
+            let cost = kind.cost();
+            if state.can_afford(cost) {
+                state.pay(cost);
+                spawn_building(&mut commands, &mut meshes, &shared, kind, hit.x, hit.z, false);
+                state.log(format!("Chantier {} lance.", kind.name()));
+                sel.build_mode = None;
+            } else {
+                state.log("Ressources insuffisantes pour ce batiment.");
+            }
+            return;
         }
-        return;
+
+        if let Some((e, _, _)) = colonists.iter().filter(|(_, _, t)| t.translation.distance(hit) < 2.6).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Colonist(e));
+        } else if let Some((e, _)) = buildings.iter().filter(|(_, t)| t.translation.distance(hit) < 3.6).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Building(e));
+        } else if let Some((e, _)) = monoliths.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Monolith(e));
+        } else if let Some((e, _)) = nests.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Nest(e));
+        } else if let Some((e, _, _)) = nodes.iter().filter(|(_, _, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Resource(e));
+        } else {
+            sel.selected = None;
+        }
     }
 
-    // Sélection du bâtiment le plus proche du clic
-    sel.selected = buildings
-        .iter()
-        .filter(|(_, tr)| tr.translation.distance(hit) < 4.5)
-        .min_by(|(_, a), (_, b)| a.translation.distance(hit).total_cmp(&b.translation.distance(hit)))
-        .map(|(e, _)| e);
+    // --- CLIC DROIT : annuler construction OU donner un ordre au colon sélectionné ---
+    if mouse.just_pressed(MouseButton::Right) {
+        if sel.build_mode.is_some() {
+            sel.build_mode = None;
+            return;
+        }
+        // Si clic droit sur une ressource sans colon sélectionné, on la marque pour récolte auto
+        if let Some(SelectedKind::Colonist(c_ent)) = sel.selected {
+            if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
+                if let Some((m_ent, _)) = monoliths.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
+                    col.order = ColonistOrder::ActivateMonolith(m_ent);
+                    state.log(format!("{} se dirige vers le Monolithe.", col.name));
+                } else if let Some((n_ent, _)) = nests.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
+                    col.order = ColonistOrder::AttackNest(n_ent);
+                    state.log(format!("{} attaque le Nid cristallin !", col.name));
+                } else if let Some((r_ent, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
+                    rn.marked = true;
+                    col.order = ColonistOrder::Harvest(r_ent);
+                    state.log(format!("{} va recolter ce gisement.", col.name));
+                } else {
+                    col.order = ColonistOrder::MoveTo(hit);
+                }
+            }
+        } else if let Some((_, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
+            rn.marked = !rn.marked;
+            state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
+        }
+    }
 }
