@@ -4,7 +4,7 @@ use crate::buildings::{Building, FallingDebris};
 use crate::colonists::Colonist;
 use crate::fauna::{HostileCreature, PeacefulAnimal};
 use crate::state::{ActiveDilemma, AppScreen, ColonyState, Selection};
-use crate::ui::CrewCardBtn;
+use crate::hud::CrewUi;
 use crate::vfx::VfxItem;
 use crate::world::{AlienNest, Monolith, ResourceNode};
 
@@ -57,7 +57,7 @@ type GameEntityFilter = Or<(
     With<AlienNest>,
     With<Monolith>,
     With<VfxItem>,
-    With<CrewCardBtn>,
+    With<CrewUi>,
 )>;
 
 fn clear_game(
@@ -83,9 +83,11 @@ fn mark_game_started(mut session: ResMut<GameSession>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atmosphere::AtmospherePlugin;
     use crate::buildings::BuildingsPlugin;
     use crate::colonists::ColonistsPlugin;
     use crate::fauna::FaunaPlugin;
+    use crate::outcome::{Outcome, OutcomePlugin};
     use crate::shaders::OasisWaterMaterial;
     use crate::state::{DamageBuildingEvent, SpawnVfxEvent, TriggerRaidEvent};
     use crate::world::WorldPlugin;
@@ -99,13 +101,14 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .init_asset::<OasisWaterMaterial>()
             .init_state::<AppScreen>()
+            .init_resource::<ClearColor>()
             .init_resource::<ColonyState>()
             .init_resource::<Selection>()
             .init_resource::<ActiveDilemma>()
             .add_event::<DamageBuildingEvent>()
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
-            .add_plugins((SessionPlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin));
+            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin));
         app.update();
         app
     }
@@ -176,5 +179,75 @@ mod tests {
 
         assert_eq!(app.world().resource::<ColonyState>().day, 9);
         assert_eq!(count::<Building>(&mut app), 4);
+    }
+
+    /// Fait avancer la partie de 0,08 h de jeu par image.
+    fn run_hours(app: &mut App, hours: f32) {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(200)));
+        app.world_mut().resource_mut::<ColonyState>().speed = 4.0;
+        for _ in 0..(hours / 0.08) as usize {
+            app.update();
+        }
+    }
+
+    fn screen(app: &App) -> AppScreen {
+        app.world().resource::<State<AppScreen>>().get().clone()
+    }
+
+    #[test]
+    fn colony_without_supplies_is_lost() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for e in world.query_filtered::<Entity, Or<(With<Building>, With<ResourceNode>)>>().iter(world).collect::<Vec<_>>() {
+            world.entity_mut(e).despawn_recursive();
+        }
+        let mut st = world.resource_mut::<ColonyState>();
+        (st.water, st.food, st.meals) = (0.0, 0.0, 0);
+
+        run_hours(&mut app, 12.0);
+        assert_eq!(screen(&app), AppScreen::Playing, "la mort ne doit pas etre immediate");
+        run_hours(&mut app, 48.0);
+        assert_eq!(screen(&app), AppScreen::Ended);
+        assert_eq!(*app.world().resource::<Outcome>(), Outcome::Defeat);
+        assert!(!app.world().resource::<GameSession>().started);
+    }
+
+    #[test]
+    fn holding_the_relay_wins_once() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        app.world_mut().resource_mut::<ColonyState>().monoliths_active = 3;
+        run_hours(&mut app, 6.0);
+        assert_eq!(screen(&app), AppScreen::Playing);
+        run_hours(&mut app, 7.0);
+        assert_eq!(screen(&app), AppScreen::Ended);
+        assert_eq!(*app.world().resource::<Outcome>(), Outcome::Victory);
+
+        // On peut continuer sans redéclencher la victoire
+        go_to(&mut app, AppScreen::Playing);
+        run_hours(&mut app, 2.0);
+        assert_eq!(screen(&app), AppScreen::Playing);
+    }
+
+    /// Mesure d'équilibrage : une base de départ laissée seule doit tenir au moins un jour entier.
+    #[test]
+    fn starting_colony_survives_the_first_day() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        for day in 1..=5 {
+            run_hours(&mut app, 24.0);
+            let world = app.world_mut();
+            let hp: Vec<i32> = world.query::<&Colonist>().iter(world).map(|c| c.health as i32).collect();
+            let morale: Vec<i32> = world.query::<&Colonist>().iter(world).map(|c| c.morale as i32).collect();
+            let st = world.resource::<ColonyState>();
+            println!(
+                "BILAN J+{day} hp{hp:?} moral{morale:?} eau{:.0} rations{:.0} repas{} ferr{:.0} roche{:.0} cristal{:.0} reson{:.0}",
+                st.water, st.food, st.meals, st.scrap, st.stone, st.crystal, st.resonance
+            );
+            if day == 1 {
+                assert!(hp.iter().all(|h| *h > 0));
+            }
+        }
     }
 }

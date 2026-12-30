@@ -2,6 +2,7 @@ use bevy::core_pipeline::bloom::Bloom;
 use bevy::input::mouse::MouseWheel;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
 use crate::buildings::{spawn_building, Building};
 use crate::colonists::{Colonist, ColonistOrder};
@@ -45,6 +46,10 @@ fn setup_camera(mut commands: Commands) {
         Msaa::Off,
         ScreenSpaceAmbientOcclusion::default(),
         Bloom::NATURAL,
+        ColorGrading {
+            global: ColorGradingGlobal { post_saturation: 1.06, ..default() },
+            ..default()
+        },
         VolumetricFog {
             ambient_intensity: 0.08,
             step_count: 48,
@@ -110,15 +115,16 @@ fn toggle_pause_key(
     if !keys.just_pressed(KeyCode::Escape) { return; }
     match screen.get() {
         AppScreen::Playing => {
-            if sel.build_mode.is_some() || sel.selected.is_some() {
+            if sel.build_mode.is_some() || sel.selected.is_some() || sel.open_category.is_some() {
                 sel.build_mode = None;
+                sel.open_category = None;
                 sel.selected = None;
             } else {
                 next.set(AppScreen::Paused);
             }
         }
         AppScreen::Paused => next.set(AppScreen::Playing),
-        AppScreen::MainMenu => {}
+        AppScreen::MainMenu | AppScreen::Ended => {}
     }
 }
 

@@ -1,9 +1,10 @@
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
+use crate::buildings::Building;
 use crate::colonists::Colonist;
 use crate::state::{
-    ActiveDilemma, AppScreen, ArmorKind, ColonyState, SelectedKind, Selection, TriggerRaidEvent,
+    ActiveDilemma, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind, Selection, TriggerRaidEvent,
     WeaponKind,
 };
 
@@ -30,6 +31,16 @@ enum CraftAction {
     ForgePlasma,
     ForgeArmor,
     Close,
+}
+
+impl CraftAction {
+    fn required_building(&self) -> Option<BuildingType> {
+        match self {
+            Self::CookMeals => Some(BuildingType::Kitchen),
+            Self::CraftMedkit | Self::ForgePlasma | Self::ForgeArmor => Some(BuildingType::Workshop),
+            Self::Close => None,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -64,8 +75,9 @@ fn setup_crafting_panel(mut commands: Commands) {
             FocusPolicy::Block,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(88.0),
-                left: Val::Px(310.0),
+                top: Val::Px(200.0),
+                left: Val::Percent(50.0),
+                margin: UiRect::left(Val::Px(-195.0)),
                 width: Val::Px(390.0),
                 padding: UiRect::all(Val::Px(14.0)),
                 flex_direction: FlexDirection::Column,
@@ -86,7 +98,7 @@ fn setup_crafting_panel(mut commands: Commands) {
                 TextColor(TEXT_GOLD),
             ));
             panel.spawn((
-                Text::new("Fabriquez des repas, kits medicaux et equipements pour votre equipage."),
+                Text::new("Repas : Cuisine alimentee. Kits, armes et armures : Atelier alimente."),
                 TextFont { font_size: 11.5, ..default() },
                 TextColor(TEXT_MAIN),
             ));
@@ -138,12 +150,20 @@ fn handle_craft_buttons(
     mut state: ResMut<ColonyState>,
     mut sel: ResMut<Selection>,
     mut colonists: Query<(Entity, &mut Colonist)>,
+    buildings: Query<&Building>,
     mut btns: Query<(&Interaction, &CraftAction, &mut BackgroundColor), Changed<Interaction>>,
 ) {
     for (inter, act, mut bg) in &mut btns {
         let is_close = matches!(act, CraftAction::Close);
         match *inter {
-            Interaction::Pressed => match act {
+            Interaction::Pressed => {
+                if let Some(kind) = act.required_building() {
+                    if !buildings.iter().any(|b| b.kind == kind && b.efficiency() > 0.0) {
+                        state.log(format!("Il faut un batiment {} en etat et alimente.", kind.name()));
+                        continue;
+                    }
+                }
+                match act {
                 CraftAction::CookMeals => {
                     if state.food >= 8.0 {
                         state.food -= 8.0;
@@ -226,7 +246,8 @@ fn handle_craft_buttons(
                 CraftAction::Close => {
                     sel.crafting_open = false;
                 }
-            },
+                }
+            }
             Interaction::Hovered => *bg = BackgroundColor(BG_BTN_HOVER),
             Interaction::None => *bg = BackgroundColor(if is_close { BG_BTN } else { BG_ACCENT }),
         }

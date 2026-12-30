@@ -1,3 +1,4 @@
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
@@ -5,6 +6,8 @@ use rand::{Rng, SeedableRng};
 use rand::rngs::StdRng;
 
 use crate::shaders::{generate_sand_normal_image, OasisWaterMaterial, WaterUniforms};
+use crate::buildings::Building;
+use crate::props::{crystal_mesh, rock_mesh, tuft_mesh};
 use crate::session::NewGameSet;
 use crate::state::{ground_pos, height_at, AppScreen, MAP_HALF};
 
@@ -15,7 +18,8 @@ impl Plugin for WorldPlugin {
         app.add_systems(Startup, setup_world)
             .add_systems(PostStartup, spawn_world_objects)
             .add_systems(OnExit(AppScreen::MainMenu), spawn_world_objects.in_set(NewGameSet::Spawn))
-            .add_systems(Update, animate_world);
+            .add_systems(OnExit(AppScreen::MainMenu), restore_deco.in_set(NewGameSet::Clear))
+            .add_systems(Update, (animate_world, hide_deco_under_buildings));
     }
 }
 
@@ -30,6 +34,12 @@ pub struct SharedMaterials {
     pub cactus: Handle<StandardMaterial>,
     pub nest: Handle<StandardMaterial>,
     pub solar_panel: Handle<StandardMaterial>,
+    pub wood: Handle<StandardMaterial>,
+    pub fabric: Handle<StandardMaterial>,
+    pub red: Handle<StandardMaterial>,
+    pub soil: Handle<StandardMaterial>,
+    pub plant: Handle<StandardMaterial>,
+    pub dry_grass: Handle<StandardMaterial>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,6 +76,10 @@ pub struct Monolith {
 /// Générateur pris juste après le décor : chaque nouvelle partie retrouve la même carte.
 #[derive(Resource)]
 struct WorldRng(StdRng);
+
+/// Herbe et cailloux, masqués là où un bâtiment est posé.
+#[derive(Component)]
+struct GroundDeco;
 
 #[derive(Component)]
 pub struct MonolithRing;
@@ -150,7 +164,28 @@ fn setup_world(
     mut water_mats: ResMut<Assets<OasisWaterMaterial>>,
 ) {
     let sand_normal = images.add(generate_sand_normal_image());
+    let mut matte = |r: f32, g: f32, b: f32, double_sided: bool| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(r, g, b),
+            perceptual_roughness: 0.92,
+            double_sided,
+            cull_mode: if double_sided { None } else { Some(bevy::render::render_resource::Face::Back) },
+            ..default()
+        })
+    };
+    let wood = matte(0.36, 0.26, 0.18, false);
+    let fabric = matte(0.86, 0.80, 0.68, false);
+    let red = matte(0.76, 0.16, 0.13, false);
+    let soil = matte(0.34, 0.20, 0.13, false);
+    let plant = matte(0.42, 0.66, 0.24, true);
+    let dry_grass = matte(0.72, 0.58, 0.27, true);
     let shared = SharedMaterials {
+        wood,
+        fabric,
+        red,
+        soil,
+        plant,
+        dry_grass,
         scrap: materials.add(StandardMaterial {
             base_color: Color::srgb(0.62, 0.66, 0.70),
             metallic: 0.78,
@@ -241,10 +276,14 @@ fn setup_world(
 
     let mut rng = StdRng::seed_from_u64(1337);
     let palm_leaf = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.22, 0.60, 0.38),
-        perceptual_roughness: 0.68,
+        base_color: Color::srgb(0.24, 0.56, 0.26),
+        perceptual_roughness: 0.7,
+        double_sided: true,
+        cull_mode: None,
         ..default()
     });
+    let palm_crown = meshes.add(tuft_mesh(11, 1.7, 1.5, 21));
+    let palm_droop = meshes.add(tuft_mesh(12, 2.1, 1.6, 22));
     for i in 0..6 {
         let a = (i as f32 / 6.0) * std::f32::consts::TAU + 0.3;
         let d = 7.0 + rng.gen_range(0.0..2.2);
@@ -254,19 +293,25 @@ fn setup_world(
             .spawn((Transform::from_translation(ground_pos(px, pz, 0.0)), Visibility::default()))
             .with_children(|p| {
                 p.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(0.18, 3.8))),
-                    MeshMaterial3d(shared.sandstone.clone()),
+                    Mesh3d(meshes.add(ConicalFrustum { radius_top: 0.13, radius_bottom: 0.26, height: 3.8 })),
+                    MeshMaterial3d(shared.wood.clone()),
                     Transform::from_xyz(0.0, 1.9, 0.0),
                 ));
                 p.spawn((
-                    Mesh3d(meshes.add(Cone::new(1.5, 1.8))),
+                    Mesh3d(palm_crown.clone()),
                     MeshMaterial3d(palm_leaf.clone()),
-                    Transform::from_xyz(0.0, 3.9, 0.0),
+                    Transform::from_xyz(0.0, 3.6, 0.0),
                 ));
                 p.spawn((
-                    Mesh3d(meshes.add(Sphere::new(0.22))),
-                    MeshMaterial3d(shared.crystal.clone()),
-                    Transform::from_xyz(0.0, 4.9, 0.0),
+                    Mesh3d(palm_droop.clone()),
+                    MeshMaterial3d(palm_leaf.clone()),
+                    // Palmes retombantes : la couronne est aplatie et inversée
+                    Transform::from_xyz(0.0, 3.85, 0.0).with_scale(Vec3::new(1.0, -0.55, 1.0)),
+                ));
+                p.spawn((
+                    Mesh3d(meshes.add(Sphere::new(0.2))),
+                    MeshMaterial3d(shared.amber.clone()),
+                    Transform::from_xyz(0.18, 3.6, 0.1),
                 ));
             });
     }
@@ -315,6 +360,45 @@ fn setup_world(
             });
     }
 
+    // 5. Végétation sèche, verdure de l'oasis et cailloux (décor sans effet sur le jeu)
+    let mut deco = StdRng::seed_from_u64(4242);
+    let tufts: Vec<_> = (0..4).map(|i| meshes.add(tuft_mesh(9, 0.42, 0.62, 100 + i))).collect();
+    let pebbles: Vec<_> = (0..4).map(|i| meshes.add(rock_mesh(0.28, 200 + i))).collect();
+    for i in 0..620 {
+        let near_oasis = i < 150;
+        let a = deco.gen_range(0.0..std::f32::consts::TAU);
+        let (x, z) = if near_oasis {
+            let d = deco.gen_range(7.2..12.5);
+            (-18.0 + a.cos() * d, 12.0 + a.sin() * d)
+        } else {
+            // Répartition par bosquets : l'herbe évite les crêtes de dunes
+            let d = deco.gen_range(9.0..98.0);
+            (a.cos() * d, a.sin() * d)
+        };
+        let grass = near_oasis || i % 4 != 0;
+        let clumps = if grass { deco.gen_range(1..4) } else { 1 };
+        for _ in 0..clumps {
+            let (gx, gz) = (x + deco.gen_range(-0.9..0.9), z + deco.gen_range(-0.9..0.9));
+            let scale = deco.gen_range(0.7..1.5);
+            let (mesh, mat) = if grass {
+                let mat = if near_oasis { shared.plant.clone() } else { shared.dry_grass.clone() };
+                (tufts[deco.gen_range(0..tufts.len())].clone(), mat)
+            } else {
+                let mat = if i % 8 == 0 { shared.basalt.clone() } else { shared.sandstone.clone() };
+                (pebbles[deco.gen_range(0..pebbles.len())].clone(), mat)
+            };
+            commands.spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(mat),
+                NotShadowCaster,
+                GroundDeco,
+                Transform::from_translation(ground_pos(gx, gz, -0.03))
+                    .with_rotation(Quat::from_rotation_y(deco.gen_range(0.0..6.28)))
+                    .with_scale(Vec3::splat(scale)),
+            ));
+        }
+    }
+
     commands.insert_resource(WorldRng(rng));
     commands.insert_resource(shared);
 }
@@ -329,19 +413,50 @@ fn spawn_world_objects(
     let mut rng = world_rng.0.clone();
 
     // 5. Ressources dispersées (ferraille, roche, cristaux, cactus)
+    let mut variant: u64 = 0;
     let mut spawn_node = |kind: NodeKind, x: f32, z: f32, marked: bool| {
-        let (mesh, mat, y) = match kind {
-            NodeKind::Crystal => (meshes.add(Cone::new(0.65, 2.2)), shared.crystal.clone(), 1.0),
-            NodeKind::Stone => (meshes.add(Sphere::new(0.95)), shared.basalt.clone(), 0.5),
-            NodeKind::Scrap => (meshes.add(Cuboid::new(1.2, 0.6, 1.0)), shared.scrap.clone(), 0.3),
-            NodeKind::Cactus => (meshes.add(Cylinder::new(0.32, 2.1)), shared.cactus.clone(), 1.0),
+        // Chaque gisement est un petit assemblage : (maillage, matériau, position, rotation)
+        variant += 1;
+        let v = variant as f32;
+        let parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>, Vec3, Quat)> = match kind {
+            NodeKind::Crystal => [(0.34, 2.3, 0.0, 0.0), (0.24, 1.6, 0.42, 0.38), (0.20, 1.2, -0.38, -0.45), (0.16, 0.9, 0.1, 0.6)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (r, h, x, tilt))| {
+                    let turn = Quat::from_rotation_y(v + i as f32 * 1.9);
+                    (meshes.add(crystal_mesh(r, h)), shared.crystal.clone(), turn * Vec3::new(x, -0.1, 0.0), turn * Quat::from_rotation_z(-tilt))
+                })
+                .collect(),
+            NodeKind::Stone => vec![
+                (meshes.add(rock_mesh(1.05, variant)), shared.basalt.clone(), Vec3::new(0.0, 0.35, 0.0), Quat::from_rotation_y(v)),
+                (meshes.add(rock_mesh(0.55, variant + 50)), shared.basalt.clone(), Vec3::new(0.95, 0.15, 0.35), Quat::from_rotation_y(v * 2.0)),
+            ],
+            NodeKind::Scrap => vec![
+                (meshes.add(Cuboid::new(1.5, 0.08, 1.0)), shared.scrap.clone(), Vec3::new(0.0, 0.22, 0.0), Quat::from_euler(EulerRot::XYZ, 0.2, v, 0.12)),
+                (meshes.add(Cuboid::new(0.9, 0.08, 1.2)), shared.rust.clone(), Vec3::new(0.35, 0.42, 0.1), Quat::from_euler(EulerRot::XYZ, -0.3, v * 1.7, 0.35)),
+                (meshes.add(Cylinder::new(0.13, 1.5)), shared.scrap.clone(), Vec3::new(-0.3, 0.35, 0.2), Quat::from_euler(EulerRot::XYZ, 1.2, v, 0.4)),
+                (meshes.add(Torus::new(0.2, 0.34)), shared.rust.clone(), Vec3::new(-0.6, 0.15, -0.4), Quat::from_rotation_x(0.3)),
+            ],
+            NodeKind::Cactus => vec![
+                (meshes.add(Capsule3d::new(0.27, 1.7)), shared.cactus.clone(), Vec3::new(0.0, 0.95, 0.0), Quat::IDENTITY),
+                (meshes.add(Capsule3d::new(0.15, 0.4)), shared.cactus.clone(), Vec3::new(0.38, 0.95, 0.0), Quat::from_rotation_z(1.3)),
+                (meshes.add(Capsule3d::new(0.15, 0.6)), shared.cactus.clone(), Vec3::new(0.60, 1.30, 0.0), Quat::IDENTITY),
+                (meshes.add(Capsule3d::new(0.13, 0.3)), shared.cactus.clone(), Vec3::new(-0.34, 1.25, 0.0), Quat::from_rotation_z(-1.3)),
+                (meshes.add(Capsule3d::new(0.13, 0.45)), shared.cactus.clone(), Vec3::new(-0.52, 1.55, 0.0), Quat::IDENTITY),
+                (meshes.add(Sphere::new(0.13)), shared.red.clone(), Vec3::new(0.0, 2.1, 0.0), Quat::IDENTITY),
+            ],
         };
-        commands.spawn((
-            ResourceNode { kind, amount: 35.0, marked },
-            Mesh3d(mesh),
-            MeshMaterial3d(mat),
-            Transform::from_translation(ground_pos(x, z, y)),
-        ));
+        commands
+            .spawn((
+                ResourceNode { kind, amount: 35.0, marked },
+                Transform::from_translation(ground_pos(x, z, 0.0)),
+                Visibility::default(),
+            ))
+            .with_children(|p| {
+                for (mesh, mat, pos, rot) in parts {
+                    p.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(pos).with_rotation(rot)));
+                }
+            });
     };
 
     for _ in 0..14 {
@@ -389,6 +504,14 @@ fn spawn_world_objects(
                     MeshMaterial3d(shared.nest.clone()),
                     Transform::from_scale(Vec3::new(1.0, 0.55, 1.0)),
                 ));
+                for k in 0..7 {
+                    let turn = Quat::from_rotation_y(k as f32 * 0.9 + i as f32);
+                    p.spawn((
+                        Mesh3d(meshes.add(crystal_mesh(0.42, 2.4 + (k % 3) as f32 * 0.7))),
+                        MeshMaterial3d(shared.nest.clone()),
+                        Transform::from_translation(turn * Vec3::new(2.1, 0.3, 0.0)).with_rotation(turn * Quat::from_rotation_z(-0.55)),
+                    ));
+                }
                 p.spawn((
                     PointLight {
                         color: Color::srgb(1.0, 0.2, 0.55),
@@ -436,6 +559,25 @@ fn spawn_world_objects(
                     Transform::from_xyz(0.0, 7.0, 0.0),
                 ));
             });
+    }
+}
+
+fn restore_deco(mut deco: Query<&mut Visibility, With<GroundDeco>>) {
+    for mut vis in &mut deco {
+        *vis = Visibility::Inherited;
+    }
+}
+
+fn hide_deco_under_buildings(
+    placed: Query<&Transform, Added<Building>>,
+    mut deco: Query<(&Transform, &mut Visibility), (With<GroundDeco>, Without<Building>)>,
+) {
+    for site in &placed {
+        for (tr, mut vis) in &mut deco {
+            if tr.translation.xz().distance(site.translation.xz()) < 2.9 {
+                *vis = Visibility::Hidden;
+            }
+        }
     }
 }
 

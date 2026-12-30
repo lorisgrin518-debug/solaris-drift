@@ -3,6 +3,10 @@ mod buildings;
 mod camera;
 mod colonists;
 mod fauna;
+mod hud;
+mod icons;
+mod outcome;
+mod props;
 mod session;
 mod shaders;
 mod state;
@@ -12,12 +16,15 @@ mod vfx;
 mod world;
 
 use bevy::prelude::*;
+use bevy::window::PresentMode;
 
 use atmosphere::AtmospherePlugin;
 use buildings::BuildingsPlugin;
 use camera::CameraPlugin;
 use colonists::ColonistsPlugin;
 use fauna::FaunaPlugin;
+use hud::HudPlugin;
+use outcome::OutcomePlugin;
 use session::SessionPlugin;
 use shaders::ShadersPlugin;
 use state::{ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, Selection, SpawnVfxEvent, TriggerRaidEvent};
@@ -39,6 +46,9 @@ fn main() {
             primary_window: Some(Window {
                 title: "Solaris Drift — Khepri-IV (Rust + Bevy)".into(),
                 resolution: (1440.0_f32, 840.0_f32).into(),
+                // La synchronisation verticale bloque l'affichage (~200 ms/image) sur certains
+                // portables à double carte graphique ; sans elle : ~11 ms/image.
+                present_mode: PresentMode::AutoNoVsync,
                 ..default()
             }),
             ..default()
@@ -47,6 +57,7 @@ fn main() {
         .init_state::<AppScreen>()
         .add_plugins((
             SessionPlugin,
+            OutcomePlugin,
             ShadersPlugin,
             WorldPlugin,
             AtmospherePlugin,
@@ -56,6 +67,7 @@ fn main() {
             VfxPlugin,
             CameraPlugin,
             UiPlugin,
+            HudPlugin,
             UiExtrasPlugin,
         ))
         .run();

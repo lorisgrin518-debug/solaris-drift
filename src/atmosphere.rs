@@ -101,7 +101,7 @@ fn update_atmosphere(
     }
     let col = Color::srgb(sky.x, sky.y, sky.z);
     clear_color.0 = col;
-    ambient.brightness = 90.0 + day_k * 340.0;
+    ambient.brightness = 110.0 + day_k * 260.0;
 
     if let Ok((mut light, mut tr)) = suns.get_single_mut() {
         let mult = match state.weather {
@@ -109,7 +109,7 @@ fn update_atmosphere(
             Weather::Storm => 0.45,
             Weather::Flare => 1.45,
         };
-        light.illuminance = (1_500.0 + day_k * 28_000.0) * mult;
+        light.illuminance = (1_500.0 + day_k * 17_500.0) * mult;
         *tr = Transform::from_xyz(ang.cos() * 80.0, ang.sin().max(0.15) * 90.0, 35.0)
             .looking_at(Vec3::ZERO, Vec3::Y);
     }

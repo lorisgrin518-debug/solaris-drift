@@ -354,7 +354,7 @@ fn update_peaceful(
     for (mut a, mut tr) in &mut q {
         if a.tamed {
             // Les animaux apprivoisés produisent des ressources près du camp
-            state.food += 0.28 * dt;
+            state.food += 0.5 * dt / 10.0;
         }
         if tr.translation.distance(a.wander) < 1.5 {
             let (nx, nz) = if a.tamed {

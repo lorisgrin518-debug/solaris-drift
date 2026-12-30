@@ -4,9 +4,13 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 
 ## Fonctionnalités (V3)
 - **Menu Principal & Pause (`Échap`)** : caméra cinématique orbitale sur le désert au lancement.
-- **Contrôle direct de l'équipage** : 4 survivants sélectionnables (fiches à gauche ou en 3D avec anneau cyan), ordres contextuels au clic droit (déplacement, récolte, assaut de nid, activation de monolithe) et marqueur visuel animé au sol.
+- **Interface** : ressources et portraits en haut, construction par catégories en bas (Camp, Énergie, Vivres, Production, Défense), alertes à droite, activité affichée au-dessus de chaque colon.
+- **Contrôle direct de l'équipage** : 4 survivants sélectionnables (portraits ou en 3D avec anneau cyan), ordres contextuels au clic droit (déplacement, récolte, assaut de nid, activation de monolithe) et marqueur visuel animé au sol.
 - **Bâtiments dynamiques multi-pièces** : 14 bâtiments constructibles avec aperçu fantôme 3D, dégâts localisés, inclinaison structurelle, éjection de débris physiques, perte d'efficacité, effondrement en ruines et auto-réparation.
-- **Artisanat, Cuisine, Médecine & Équipement** : bouton **Atelier** pour cuisiner des repas chauds, fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie.
+- **Survie** : la faim et la soif à zéro font perdre de la santé, le moral règle la vitesse de travail, et les colons épuisés vont dormir à l'abri.
+- **Énergie & stockage** : les batteries se chargent le jour et alimentent la base la nuit ; chaque dépôt augmente le stock maximal ; les ruines se déblaient contre 30 % des matériaux.
+- **Fin de partie** : activez les 3 monolithes puis tenez 12 h de jeu jusqu'à l'arrivée des secours. La partie est perdue si tout l'équipage meurt.
+- **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour cuisiner des repas chauds, fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie (la Cuisine et l'Atelier doivent être construits et alimentés).
 - **Combat & Bestiaire 3D** : tirs laser/plasma et étincelles visibles, 3 nids cristallins pilotés par la **Résonance**, 6 espèces hostiles multi-pièces et troupeaux pacifiques **apprivoisables** (Dromacristaux, Fennecs solaires, Carapaces-prismes).
 - **Événements dynamiques & Dilemmes** : pluie de météorites, capsule orbitale, surcharge solaire et migrations avec choix aux conséquences réelles.
 - **Rendu natif** : shaders WGSL personnalisés (eau d'oasis avec caustiques/Fresnel, ciel désertique avec disque solaire), brouillard volumétrique, SSAO, Bloom HDR et normal map de dunes.
@@ -17,6 +21,11 @@ Prérequis : [Rust (rustup)](https://rustup.rs/) et [Git](https://git-scm.com/)
 ```bash
 git pull
 cargo run --release
+```
+
+## Tests
+```bash
+cargo test
 ```
 
 ## Contrôles

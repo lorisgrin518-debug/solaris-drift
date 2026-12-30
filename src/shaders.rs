@@ -149,14 +149,14 @@ pub fn generate_sand_normal_image() -> Image {
             let fx = x as f32 / size as f32 * std::f32::consts::TAU;
             let fy = y as f32 / size as f32 * std::f32::consts::TAU;
             let ripple = (fy * 8.0 + (fx * 2.0).sin() * 1.8).sin() * 0.5 + 0.5;
-            let micro = (fy * 20.0 + fx * 4.0).sin() * 0.14;
+            let micro = (fy * 20.0 + fx * 4.0).sin() * 0.05;
             let hash = ((x as f32 * 127.1 + y as f32 * 311.7).sin() * 43758.5453).fract();
-            h[y * size + x] = (ripple * 0.72 + micro + (hash - 0.5) * 0.18).clamp(0.0, 1.0);
+            h[y * size + x] = (ripple * 0.72 + micro + (hash - 0.5) * 0.04).clamp(0.0, 1.0);
         }
     }
 
     let mut data = Vec::with_capacity(size * size * 4);
-    let strength = 2.8_f32;
+    let strength = 1.15_f32;
     for y in 0..size {
         for x in 0..size {
             let xm = (x + size - 1) % size;

@@ -10,6 +10,7 @@ pub enum AppScreen {
     MainMenu,
     Playing,
     Paused,
+    Ended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,14 +39,42 @@ pub enum BuildingType {
     Workshop,
 }
 
-impl BuildingType {
-    pub const ALL: [BuildingType; 14] = [
-        Self::Shelter, Self::Condenser, Self::Solar, Self::Battery,
-        Self::Campfire, Self::Depot, Self::Collector, Self::Farm,
-        Self::Kitchen, Self::Workshop, Self::Medbay,
-        Self::Wall, Self::Turret, Self::Absorber,
-    ];
+/// Onglets du menu de construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildCategory {
+    Camp,
+    Energy,
+    Supplies,
+    Production,
+    Defense,
+}
 
+impl BuildCategory {
+    pub const ALL: [Self; 5] = [Self::Camp, Self::Energy, Self::Supplies, Self::Production, Self::Defense];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Camp => "Camp",
+            Self::Energy => "Energie",
+            Self::Supplies => "Vivres",
+            Self::Production => "Production",
+            Self::Defense => "Defense",
+        }
+    }
+
+    pub fn buildings(self) -> &'static [BuildingType] {
+        use BuildingType::*;
+        match self {
+            Self::Camp => &[Shelter, Campfire, Depot],
+            Self::Energy => &[Solar, Battery],
+            Self::Supplies => &[Condenser, Farm, Kitchen],
+            Self::Production => &[Workshop, Medbay, Collector],
+            Self::Defense => &[Wall, Turret, Absorber],
+        }
+    }
+}
+
+impl BuildingType {
     pub fn name(self) -> &'static str {
         match self {
             Self::Solar => "Panneau solaire",
@@ -71,18 +100,18 @@ impl BuildingType {
             Self::Solar => "Produit 18W le jour (pic en eruption)",
             Self::Battery => "Stocke 120Wh pour la nuit",
             Self::Pylon => "Etend le reseau electrique",
-            Self::Shelter => "Repos a l'ombre + protection chaleur",
-            Self::Condenser => "Produit de l'eau (4W)",
-            Self::Campfire => "Moral + chaleur nocturne",
-            Self::Depot => "Stockage central de ressources",
+            Self::Shelter => "Les colons y dorment 2x plus vite",
+            Self::Condenser => "Produit de l'eau (4W, a l'arret sans courant)",
+            Self::Campfire => "Remonte le moral la nuit",
+            Self::Depot => "Stockage : +150 max par ressource",
             Self::Collector => "Science + cristaux + 6W (bruyant)",
             Self::Wall => "Bloque la faune hostile",
             Self::Turret => "Defense auto contre la faune (6W)",
             Self::Absorber => "Reduit la Resonance du desert (5W)",
-            Self::Farm => "Cultive de la nourriture",
-            Self::Kitchen => "Cuisine des repas chauds (3W)",
+            Self::Farm => "Produit 1 ration par heure",
+            Self::Kitchen => "Permet de cuisiner des repas (3W)",
             Self::Medbay => "Soigne les colons blesses (4W)",
-            Self::Workshop => "Fabrique equipement et soins (5W)",
+            Self::Workshop => "Permet de fabriquer kits, armes, armures (5W)",
         }
     }
 
@@ -154,6 +183,19 @@ impl BuildingType {
     }
 }
 
+/// Stock possible sans dépôt, et supplément apporté par chaque dépôt debout.
+pub const BASE_STORAGE: f32 = 50.0;
+pub const DEPOT_STORAGE: f32 = 150.0;
+/// Capacité d'une batterie (Wh).
+pub const BATTERY_WH: f32 = 120.0;
+
+/// Fait évoluer le réseau pendant `hours` : le surplus charge les batteries, le déficit les vide.
+/// Renvoie la nouvelle charge et si les bâtiments sont alimentés.
+pub fn step_grid(stored: f32, capacity: f32, gen: f32, usage: f32, hours: f32) -> (f32, bool) {
+    let stored = (stored + (gen - usage) * hours).clamp(0.0, capacity);
+    (stored, gen >= usage || stored > 0.0)
+}
+
 #[derive(Resource, Serialize, Deserialize)]
 pub struct ColonyState {
     pub day: u32,
@@ -175,6 +217,15 @@ pub struct ColonyState {
     pub science: f32,
     pub power_gen: f32,
     pub power_use: f32,
+    /// Énergie stockée dans les batteries (Wh) et capacité totale.
+    pub power_stored: f32,
+    pub power_capacity: f32,
+    pub grid_ok: bool,
+    /// Quantité maximale stockable de chaque ressource (dépend des dépôts).
+    pub storage_cap: f32,
+    /// Heures à tenir avant l'arrivée des secours, une fois les 3 monolithes actifs.
+    pub relay_hours: f32,
+    pub won: bool,
     pub monoliths_active: u32,
     pub built_count: u32,
     pub harvested_count: u32,
@@ -205,6 +256,12 @@ impl Default for ColonyState {
             science: 0.0,
             power_gen: 18.0,
             power_use: 4.0,
+            power_stored: 0.0,
+            power_capacity: 0.0,
+            grid_ok: true,
+            storage_cap: BASE_STORAGE + DEPOT_STORAGE,
+            relay_hours: 12.0,
+            won: false,
             monoliths_active: 0,
             built_count: 0,
             harvested_count: 0,
@@ -212,7 +269,7 @@ impl Default for ColonyState {
             kills: HashMap::new(),
             logs: vec![
                 "Atterrissage force sur Khepri-IV !".into(),
-                "Selectionnez un colon a gauche ou en 3D, puis clic droit pour donner un ordre.".into(),
+                "Selectionnez un colon (portrait ou en 3D), puis clic droit pour donner un ordre.".into(),
             ],
         }
     }
@@ -240,15 +297,17 @@ impl ColonyState {
         self.water -= cost.3;
     }
 
-    pub fn current_objective(&self) -> &'static str {
-        if self.harvested_count < 2 {
-            "1. Recolter des ressources (clic droit sur un filon ou laisser vos colons travailler)"
+    pub fn current_objective(&self) -> String {
+        if self.monoliths_active >= 3 && !self.won {
+            format!("4. Relais actif ! Survivez encore {:.0}h jusqu'a l'arrivee des secours", self.relay_hours.ceil())
+        } else if self.won {
+            "Equipage secouru. Khepri-IV est a vous !".into()
+        } else if self.harvested_count < 2 {
+            "1. Recolter des ressources (clic droit sur un filon ou laisser vos colons travailler)".into()
         } else if self.built_count < 1 {
-            "2. Construire un batiment (choisir dans la barre en bas puis clic gauche au sol)"
-        } else if self.monoliths_active < 3 {
-            "3. Explorer la carte et activer les 3 Monolithes anciens (ou purger un nid)"
+            "2. Construire un batiment (ouvrir une categorie en bas, choisir, puis clic gauche au sol)".into()
         } else {
-            "Relais orbital actif ! Vous avez maitrise Khepri-IV."
+            "3. Explorer la carte et activer les 3 Monolithes anciens (ou purger un nid)".into()
         }
     }
 }
@@ -364,6 +423,7 @@ pub struct Selection {
     pub selected: Option<SelectedKind>,
     pub cursor_world: Option<Vec3>,
     pub crafting_open: bool,
+    pub open_category: Option<BuildCategory>,
 }
 
 #[derive(Event)]

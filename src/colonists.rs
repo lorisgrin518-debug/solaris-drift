@@ -18,7 +18,7 @@ impl Plugin for ColonistsPlugin {
             .add_systems(Update, update_selection_rings)
             .add_systems(
                 Update,
-                (update_colonists, colonist_combat).run_if(in_state(AppScreen::Playing)),
+                (update_colonists, separate_colonists, colonist_combat).chain().run_if(in_state(AppScreen::Playing)),
             );
     }
 }
@@ -48,8 +48,11 @@ pub struct Colonist {
     pub weapon: WeaponKind,
     pub armor: ArmorKind,
     pub injured: bool,
+    pub deprived: bool,
     pub fire_cd: f32,
     pub work_timer: f32,
+    /// Avancement de la tâche en cours (0 à 1), affiché au-dessus du colon.
+    pub progress: f32,
     pub walk_phase: f32,
 }
 
@@ -65,7 +68,8 @@ impl Colonist {
 
     /// Fait évoluer la fatigue. Renvoie `true` tant que le colon dort.
     /// `available` est faux si une alerte ou un ordre direct le tient éveillé.
-    fn update_rest(&mut self, hours: f32, available: bool) -> bool {
+    /// `recovery` est le repos regagné par heure de sommeil.
+    fn update_rest(&mut self, hours: f32, available: bool, recovery: f32) -> bool {
         self.rest = (self.rest - 3.2 * hours).max(0.0);
         if !available {
             self.resting = false;
@@ -73,12 +77,37 @@ impl Colonist {
             self.resting = true;
         }
         if self.resting {
-            self.rest = (self.rest + 20.0 * hours).min(100.0);
+            self.rest = (self.rest + recovery * hours).min(100.0);
             if self.rest >= REST_WAKE_AT {
                 self.resting = false;
             }
         }
         self.resting
+    }
+
+    /// Soif et faim à zéro : le colon perd de la santé. Renvoie `true` au moment où cela commence.
+    fn suffer_deprivation(&mut self, hours: f32) -> bool {
+        let mut loss = 0.0;
+        if self.water <= 0.0 { loss += 6.0; }
+        if self.food <= 0.0 { loss += 3.0; }
+        self.health = (self.health - loss * hours).max(0.0);
+        let starts = loss > 0.0 && !self.deprived;
+        self.deprived = loss > 0.0;
+        starts
+    }
+
+    /// Le moral baisse lentement, plus vite en cas de souffrance, et remonte la nuit près d'un feu.
+    fn update_morale(&mut self, hours: f32, night: bool, near_fire: bool) {
+        let mut rate = -0.6;
+        if self.deprived { rate -= 4.0; }
+        if self.injured { rate -= 1.5; }
+        if night { rate += if near_fire { 1.4 } else { -1.0 }; }
+        self.morale = (self.morale + rate * hours).clamp(0.0, 100.0);
+    }
+
+    /// Vitesse de travail selon le moral : 60 % au plus bas, 120 % au plus haut.
+    pub fn work_speed(&self) -> f32 {
+        0.6 + 0.6 * self.morale / 100.0
     }
 
     /// Applique un kit médical. Sans effet (`false`) sur un colon décédé.
@@ -148,8 +177,10 @@ fn spawn_colonists(
                     weapon: WeaponKind::LaserPistol,
                     armor: ArmorKind::Suit,
                     injured: false,
+                    deprived: false,
                     fire_cd: 0.0,
                     work_timer: 0.0,
+                    progress: 0.0,
                     walk_phase: i as f32,
                 },
                 Transform::from_translation(pos),
@@ -208,17 +239,35 @@ fn update_colonists(
 
     let has_medbay = buildings.iter().any(|(_, b, _)| b.kind == BuildingType::Medbay && b.efficiency() > 0.2);
 
+    let usable = |kind: BuildingType| -> Vec<Vec3> {
+        buildings.iter().filter(|(_, b, _)| b.kind == kind && b.efficiency() > 0.0).map(|(_, _, t)| t.translation).collect()
+    };
+    let shelters = usable(BuildingType::Shelter);
+    let campfires = usable(BuildingType::Campfire);
+    let night = state.is_night();
+    let mut deaths = 0;
+
     for (mut c, mut tr) in &mut colonists {
-        if c.health <= 0.0 {
-            c.status = "Decede";
+        if !c.is_alive() {
+            if c.status != "Decede" {
+                c.status = "Decede";
+                c.resting = false;
+                deaths += 1;
+                // Le corps reste allongé sur le sable
+                tr.rotate_local_x(-std::f32::consts::FRAC_PI_2);
+                tr.translation.y += 0.25;
+                state.log(format!("{} est mort(e). Le moral de l'equipage s'effondre.", c.name));
+            }
             continue;
         }
+        c.progress = 0.0;
         // Soin passif si Infirmerie alimentée
-        if has_medbay && c.health < 100.0 {
+        if has_medbay && c.health < 100.0 && c.water > 0.0 && c.food > 0.0 {
             c.health = (c.health + 1.8 * dt).min(100.0);
             if c.health > 85.0 { c.injured = false; }
         }
         let spd_mult = if c.injured { 0.72 } else { 1.0 };
+        let work = dt * c.work_speed();
 
         // Besoins vitaux
         let heat = if state.temp_c > 35.0 { 1.6 * c.armor.dmg_mult() } else { 1.0 };
@@ -233,9 +282,28 @@ fn update_colonists(
             if state.meals > 0 { state.meals -= 1; c.food = (c.food + 80.0).min(100.0); c.morale = (c.morale + 10.0).min(100.0); }
             else { state.food -= 4.0; c.food = (c.food + 60.0).min(100.0); }
         }
+        if c.suffer_deprivation(hours) {
+            state.log(format!("{} manque d'eau ou de nourriture et perd de la sante !", c.name));
+        }
+        let near_fire = campfires.iter().any(|p| p.distance(tr.translation) < 14.0);
+        c.update_morale(hours, night, near_fire);
+
+        // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
+        let bed = shelters
+            .iter()
+            .min_by(|a, b| a.distance(tr.translation).total_cmp(&b.distance(tr.translation)))
+            .copied();
+        let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
+        let recovery = if bed_far.is_some() { 0.0 } else if bed.is_some() { 28.0 } else { 14.0 };
         let available = !state.alert && c.order == ColonistOrder::Auto;
-        if c.update_rest(hours, available) {
-            c.status = "Se repose";
+        if c.update_rest(hours, available, recovery) {
+            c.progress = c.rest / REST_WAKE_AT;
+            if let Some(goal) = bed_far {
+                c.status = "Va dormir";
+                move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c.walk_phase);
+            } else {
+                c.status = if bed.is_some() { "Dort (abri)" } else { "Dort dehors" };
+            }
             continue;
         }
 
@@ -266,7 +334,8 @@ fn update_colonists(
                     if tr.translation.distance(n_pos) > 2.3 {
                         move_toward(&mut tr, n_pos, 3.4 * spd_mult * dt, &mut c.walk_phase);
                     } else {
-                        c.work_timer += dt;
+                        c.work_timer += work;
+                        c.progress = c.work_timer / 3.5;
                         if c.work_timer >= 3.5 {
                             c.work_timer = 0.0;
                             let take = n.amount.min(6.0);
@@ -280,7 +349,7 @@ fn update_colonists(
                             }
                             state.resonance = state.resonance.min(100.0);
                             if n.amount <= 0.0 {
-                                commands.entity(n_ent).despawn();
+                                commands.entity(n_ent).despawn_recursive();
                                 c.order = ColonistOrder::Auto;
                             }
                         }
@@ -343,6 +412,7 @@ fn update_colonists(
                         move_toward(&mut tr, mtr.translation, 3.4 * dt, &mut c.walk_phase);
                     } else {
                         mono.progress = (mono.progress + dt / 10.0).min(1.0);
+                        c.progress = mono.progress;
                         if mono.progress >= 1.0 {
                             mono.active = true;
                             state.monoliths_active += 1;
@@ -385,8 +455,9 @@ fn update_colonists(
                 move_toward(&mut tr, b_pos, 3.3 * dt, &mut c.walk_phase);
             } else if let Ok((_, mut b, _)) = buildings.get_mut(b_ent) {
                 if is_build {
-                    b.progress = (b.progress + dt * 0.25).min(1.0);
+                    b.progress = (b.progress + work * 0.25).min(1.0);
                     b.hp = (b.max_hp * b.progress).max(1.0);
+                    c.progress = b.progress;
                     if b.progress >= 1.0 {
                         b.status = BuildStatus::Built;
                         b.hp = b.max_hp;
@@ -394,9 +465,10 @@ fn update_colonists(
                         state.log(format!("{} termine !", b.kind.name()));
                     }
                 } else {
-                    let amt = dt * 14.0;
+                    let amt = work * 14.0;
                     b.hp = (b.hp + amt).min(b.max_hp);
                     b.tilt *= 0.92;
+                    c.progress = b.hp_ratio();
                     state.scrap = (state.scrap - amt / 25.0).max(0.0);
                     for (mut part, mut vis) in &mut parts {
                         if part.parent_building == b_ent && !part.attached {
@@ -429,7 +501,8 @@ fn update_colonists(
             if tr.translation.distance(n_pos) > 2.2 {
                 move_toward(&mut tr, n_pos, 3.1 * dt, &mut c.walk_phase);
             } else {
-                c.work_timer += dt;
+                c.work_timer += work;
+                c.progress = c.work_timer / 3.8;
                 if c.work_timer >= 3.8 {
                     c.work_timer = 0.0;
                     if let Ok((_, mut n, _)) = nodes.get_mut(n_ent) {
@@ -444,13 +517,39 @@ fn update_colonists(
                         }
                         state.resonance = state.resonance.min(100.0);
                         if n.amount <= 0.0 {
-                            commands.entity(n_ent).despawn();
+                            commands.entity(n_ent).despawn_recursive();
                         }
                     }
                 }
             }
         } else {
             c.status = "En veille";
+        }
+    }
+
+    if deaths > 0 {
+        for (mut c, _) in &mut colonists {
+            c.morale = (c.morale - 20.0 * deaths as f32).max(0.0);
+        }
+    }
+}
+
+/// Écarte doucement les colons qui se superposent.
+fn separate_colonists(time: Res<Time>, state: Res<ColonyState>, mut q: Query<(&Colonist, &mut Transform)>) {
+    if state.paused { return; }
+    let step = (time.delta_secs() * state.speed * 2.0).min(0.2);
+    let mut pairs = q.iter_combinations_mut();
+    while let Some([(ca, mut a), (cb, mut b)]) = pairs.fetch_next() {
+        if !ca.is_alive() || !cb.is_alive() { continue; }
+        let gap = (a.translation - b.translation).with_y(0.0);
+        let dist = gap.length();
+        if dist >= 1.0 { continue; }
+        // Superposition parfaite : direction arbitraire mais propre à chaque colon
+        let dir = if dist > 0.01 { gap / dist } else { Vec3::new(ca.walk_phase.cos(), 0.0, ca.walk_phase.sin()) };
+        let push = dir * step.min((1.0 - dist) * 0.5);
+        for (tr, delta) in [(&mut a, push), (&mut b, -push)] {
+            tr.translation += delta;
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z);
         }
     }
 }
@@ -534,8 +633,10 @@ mod tests {
             weapon: WeaponKind::LaserPistol,
             armor: ArmorKind::Suit,
             injured: false,
+            deprived: false,
             fire_cd: 0.0,
             work_timer: 0.0,
+            progress: 0.0,
             walk_phase: 0.0,
         }
     }
@@ -545,20 +646,20 @@ mod tests {
         let mut c = colonist();
         c.rest = 17.0;
         let mut steps = 0;
-        while c.update_rest(0.05, true) {
+        while c.update_rest(0.05, true, 20.0) {
             steps += 1;
             assert!(steps < 1000, "le colon ne se reveille jamais");
         }
         assert!(c.rest >= REST_WAKE_AT);
-        assert!(!c.update_rest(0.05, true));
+        assert!(!c.update_rest(0.05, true, 20.0));
     }
 
     #[test]
     fn alert_or_order_wakes_a_sleeping_colonist() {
         let mut c = colonist();
         c.rest = 10.0;
-        assert!(c.update_rest(0.05, true));
-        assert!(!c.update_rest(0.05, false));
+        assert!(c.update_rest(0.05, true, 20.0));
+        assert!(!c.update_rest(0.05, false, 20.0));
     }
 
     #[test]
@@ -573,5 +674,29 @@ mod tests {
         c.health = 0.0;
         assert!(!c.apply_medkit());
         assert_eq!(c.health, 0.0);
+    }
+
+    #[test]
+    fn hunger_and_thirst_kill() {
+        let mut c = colonist();
+        assert!(!c.suffer_deprivation(1.0));
+        assert_eq!(c.health, 100.0);
+
+        c.water = 0.0;
+        assert!(c.suffer_deprivation(1.0));
+        assert!(!c.suffer_deprivation(1.0), "un seul message par episode");
+        assert_eq!(c.health, 88.0);
+        c.food = 0.0;
+        for _ in 0..10 { c.suffer_deprivation(1.0); }
+        assert!(!c.is_alive());
+    }
+
+    #[test]
+    fn morale_depends_on_comfort_and_drives_work_speed() {
+        let (mut warm, mut cold) = (colonist(), colonist());
+        warm.update_morale(5.0, true, true);
+        cold.update_morale(5.0, true, false);
+        assert!(warm.morale > 75.0 && cold.morale < 75.0);
+        assert!(warm.work_speed() > cold.work_speed());
     }
 }
