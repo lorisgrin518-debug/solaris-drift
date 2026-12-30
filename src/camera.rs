@@ -5,9 +5,10 @@ use bevy::prelude::*;
 
 use crate::buildings::{spawn_building, Building};
 use crate::colonists::{Colonist, ColonistOrder};
+use crate::fauna::PeacefulAnimal;
 use crate::state::{
     ground_pos, height_at, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
-    TriggerRaidEvent, MAP_HALF,
+    SpawnVfxEvent, TriggerRaidEvent, MAP_HALF,
 };
 use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
 
@@ -225,17 +226,19 @@ fn handle_world_clicks(
     mut sel: ResMut<Selection>,
     mut meshes: ResMut<Assets<Mesh>>,
     shared: Res<SharedMaterials>,
+    mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
     buildings: Query<(Entity, &Transform), With<Building>>,
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
     nests: Query<(Entity, &Transform), With<AlienNest>>,
     monoliths: Query<(Entity, &Transform), With<Monolith>>,
+    animals: Query<(Entity, &Transform), With<PeacefulAnimal>>,
     ui_interactions: Query<&Interaction>,
 ) {
     if ui_interactions.iter().any(|i| *i != Interaction::None) { return; }
     let Some(hit) = ray_ground(&windows, &cams) else { return };
 
-    // --- CLIC GAUCHE : poser bâtiment OU sélectionner (Colon > Bâtiment > Monolithe > Nid > Ressource) ---
+    // --- CLIC GAUCHE : poser bâtiment OU sélectionner ---
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(kind) = sel.build_mode {
             let cost = kind.cost();
@@ -258,6 +261,8 @@ fn handle_world_clicks(
             sel.selected = Some(SelectedKind::Monolith(e));
         } else if let Some((e, _)) = nests.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Nest(e));
+        } else if let Some((e, _)) = animals.iter().filter(|(_, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+            sel.selected = Some(SelectedKind::Animal(e));
         } else if let Some((e, _, _)) = nodes.iter().filter(|(_, _, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Resource(e));
         } else {
@@ -271,9 +276,9 @@ fn handle_world_clicks(
             sel.build_mode = None;
             return;
         }
-        // Si clic droit sur une ressource sans colon sélectionné, on la marque pour récolte auto
         if let Some(SelectedKind::Colonist(c_ent)) = sel.selected {
             if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
+                vfx_ev.send(SpawnVfxEvent::MovePing { pos: hit });
                 if let Some((m_ent, _)) = monoliths.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
                     col.order = ColonistOrder::ActivateMonolith(m_ent);
                     state.log(format!("{} se dirige vers le Monolithe.", col.name));

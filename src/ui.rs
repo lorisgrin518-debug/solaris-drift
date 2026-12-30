@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use crate::buildings::Building;
 use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
+use crate::fauna::PeacefulAnimal;
 use crate::state::{
     AppScreen, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind, Selection, Weather,
 };
@@ -81,6 +82,7 @@ enum SpeedAction {
     X1,
     X2,
     X4,
+    ToggleCraft,
     OpenMenu,
 }
 
@@ -90,6 +92,8 @@ struct ContextActionBtn;
 struct ContextActionText;
 #[derive(Component)]
 struct SetPostBtn;
+#[derive(Component)]
+struct HealBtn;
 
 // --- Palette ---
 const BG_PANEL: Color = Color::srgba(0.08, 0.05, 0.04, 0.88);
@@ -423,6 +427,7 @@ fn setup_hud(mut commands: Commands) {
                         ("x1", SpeedAction::X1),
                         ("x2", SpeedAction::X2),
                         ("x4", SpeedAction::X4),
+                        ("Atelier", SpeedAction::ToggleCraft),
                         ("Menu", SpeedAction::OpenMenu),
                     ] {
                         right
@@ -598,6 +603,25 @@ fn setup_hud(mut commands: Commands) {
                                 Text::new("Poste defensif ici"),
                                 TextFont { font_size: 12.0, ..default() },
                                 TextColor(TEXT_MAIN),
+                            ));
+                        });
+
+                        row.spawn((
+                            Button,
+                            HealBtn,
+                            Node {
+                                display: Display::None,
+                                padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.16, 0.56, 0.34)),
+                            BorderRadius::all(Val::Px(6.0)),
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("Soigner (1 Kit)"),
+                                TextFont { font_size: 12.0, ..default() },
+                                TextColor(Color::WHITE),
                             ));
                         });
                     });
@@ -801,21 +825,28 @@ fn handle_crew_card_clicks(
 fn update_hud_text(
     state: Res<ColonyState>,
     sel: Res<Selection>,
-    colonists: Query<&Colonist>,
-    buildings: Query<&Building>,
-    nodes: Query<&ResourceNode>,
-    nests: Query<&AlienNest>,
-    monoliths: Query<&Monolith>,
+    world_q: (
+        Query<&Colonist>,
+        Query<&Building>,
+        Query<&ResourceNode>,
+        Query<&AlienNest>,
+        Query<&Monolith>,
+        Query<&PeacefulAnimal>,
+    ),
     mut top_q: Query<&mut Text, (With<TopBarText>, Without<ResonanceText>, Without<ObjectiveText>, Without<LogText>, Without<InfoText>, Without<BuildHintText>, Without<ContextActionText>)>,
     mut res_q: Query<&mut Text, (With<ResonanceText>, Without<TopBarText>, Without<ObjectiveText>, Without<LogText>, Without<InfoText>, Without<BuildHintText>, Without<ContextActionText>)>,
     mut obj_q: Query<&mut Text, (With<ObjectiveText>, Without<TopBarText>, Without<ResonanceText>, Without<LogText>, Without<InfoText>, Without<BuildHintText>, Without<ContextActionText>)>,
     mut log_q: Query<&mut Text, (With<LogText>, Without<TopBarText>, Without<ResonanceText>, Without<ObjectiveText>, Without<InfoText>, Without<BuildHintText>, Without<ContextActionText>)>,
     mut info_q: Query<&mut Text, (With<InfoText>, Without<TopBarText>, Without<ResonanceText>, Without<ObjectiveText>, Without<LogText>, Without<BuildHintText>, Without<ContextActionText>)>,
     mut hint_q: Query<&mut Text, (With<BuildHintText>, Without<TopBarText>, Without<ResonanceText>, Without<ObjectiveText>, Without<LogText>, Without<InfoText>, Without<ContextActionText>)>,
-    mut act_btn_q: Query<&mut Node, (With<ContextActionBtn>, Without<SetPostBtn>)>,
     mut act_txt_q: Query<&mut Text, (With<ContextActionText>, Without<TopBarText>, Without<ResonanceText>, Without<ObjectiveText>, Without<LogText>, Without<InfoText>, Without<BuildHintText>)>,
-    mut post_btn_q: Query<&mut Node, (With<SetPostBtn>, Without<ContextActionBtn>)>,
+    mut btn_nodes: (
+        Query<&mut Node, (With<ContextActionBtn>, Without<SetPostBtn>, Without<HealBtn>)>,
+        Query<&mut Node, (With<SetPostBtn>, Without<ContextActionBtn>, Without<HealBtn>)>,
+        Query<&mut Node, (With<HealBtn>, Without<ContextActionBtn>, Without<SetPostBtn>)>,
+    ),
 ) {
+    let (colonists, buildings, nodes, nests, monoliths, animals) = world_q;
     let w_lbl = match state.weather {
         Weather::Clear => "Degage",
         Weather::Storm => "Tempete",
@@ -823,8 +854,8 @@ fn update_hud_text(
     };
     if let Ok(mut t) = top_q.get_single_mut() {
         t.0 = format!(
-            "Ferr:{:.0}  Roche:{:.0}  Cristal:{:.0}  Eau:{:.0}  Rations:{:.0}  Repas:{}  Sci:{:.0}  |  +{:.0}/-{:.0}W  |  J{} {:02}h ({:.0}C {})",
-            state.scrap, state.stone, state.crystal, state.water, state.food, state.meals, state.science,
+            "Ferr:{:.0} Roche:{:.0} Cristal:{:.0} Eau:{:.0} Rations:{:.0} Repas:{} Kits:{} Sci:{:.0} | +{:.0}/-{:.0}W | J{} {:02}h ({:.0}C {})",
+            state.scrap, state.stone, state.crystal, state.water, state.food, state.meals, state.meds, state.science,
             state.power_gen, state.power_use, state.day, state.hour as u32, state.temp_c, w_lbl
         );
     }
@@ -851,6 +882,7 @@ fn update_hud_text(
 
     let mut show_action: Option<&str> = None;
     let mut show_post = false;
+    let mut show_heal = false;
 
     if let Ok(mut t) = info_q.get_single_mut() {
         match sel.selected {
@@ -863,12 +895,15 @@ fn update_hud_text(
                         ColonistOrder::AttackNest(_) => "Assaut sur nid",
                         ColonistOrder::ActivateMonolith(_) => "Activation monolithe",
                     };
+                    let inj_lbl = if c.injured { " [BLESSE!]" } else { "" };
                     t.0 = format!(
-                        "COLON : {} ({})\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\n\nClic droit :\n- Sol = deplacer\n- Filon = recolter\n- Nid = attaquer\n- Monolithe = activer",
-                        c.name, c.role, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale
+                        "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\nClic droit: deplacer / recolter / attaquer nid / activer monolithe",
+                        c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale,
+                        c.weapon.name(), c.armor.name()
                     );
                     show_action = Some("Mode Auto");
                     show_post = true;
+                    show_heal = c.injured || c.health < 95.0;
                 }
             }
             Some(SelectedKind::Building(e)) => {
@@ -912,20 +947,35 @@ fn update_hud_text(
                     );
                 }
             }
+            Some(SelectedKind::Animal(e)) => {
+                if let Ok(a) = animals.get(e) {
+                    t.0 = format!(
+                        "FAUNE PACIFIQUE : {}\nStatut : {}\n\nUn animal apprivoise reste pres de la base et produit des rations en continu.",
+                        a.name,
+                        if a.tamed { "Apprivoise (camp)" } else { "Sauvage" }
+                    );
+                    if !a.tamed {
+                        show_action = Some("Apprivoiser (6 Rations)");
+                    }
+                }
+            }
             None => {
-                t.0 = "AUCUNE SELECTION\n\n- Cliquez sur un colon a gauche ou en 3D\n- Clic droit pour lui donner un ordre\n- Barre du bas pour construire\n- Echap : Menu Pause\n- I : simuler impact | K : assaut test".into();
+                t.0 = "AUCUNE SELECTION\n\n- Cliquez sur un colon a gauche ou en 3D\n- Clic droit pour lui donner un ordre\n- Bouton 'Atelier' en haut : cuisine, soins, fusils & armures\n- Barre du bas pour construire\n- Echap : Pause | I : impact | K : assaut".into();
             }
         }
     }
 
-    if let Ok(mut n) = act_btn_q.get_single_mut() {
+    if let Ok(mut n) = btn_nodes.0.get_single_mut() {
         n.display = if show_action.is_some() { Display::Flex } else { Display::None };
     }
     if let (Some(lbl), Ok(mut t)) = (show_action, act_txt_q.get_single_mut()) {
         t.0 = lbl.into();
     }
-    if let Ok(mut n) = post_btn_q.get_single_mut() {
+    if let Ok(mut n) = btn_nodes.1.get_single_mut() {
         n.display = if show_post { Display::Flex } else { Display::None };
+    }
+    if let Ok(mut n) = btn_nodes.2.get_single_mut() {
+        n.display = if show_heal { Display::Flex } else { Display::None };
     }
 }
 
@@ -936,8 +986,10 @@ fn handle_context_actions(
     mut colonists: Query<(&mut Colonist, &Transform)>,
     buildings: Query<&Transform, With<Building>>,
     mut nodes: Query<&mut ResourceNode>,
+    mut animals: Query<&mut PeacefulAnimal>,
     act_q: Query<&Interaction, (Changed<Interaction>, With<ContextActionBtn>)>,
     post_q: Query<&Interaction, (Changed<Interaction>, With<SetPostBtn>)>,
+    heal_q: Query<&Interaction, (Changed<Interaction>, With<HealBtn>)>,
 ) {
     for inter in &act_q {
         if *inter != Interaction::Pressed { continue; }
@@ -963,6 +1015,17 @@ fn handle_context_actions(
                     state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
                 }
             }
+            Some(SelectedKind::Animal(e)) => {
+                if let Ok(mut a) = animals.get_mut(e) {
+                    if !a.tamed && state.food >= 6.0 {
+                        state.food -= 6.0;
+                        a.tamed = true;
+                        state.log(format!("{} apprivoise ! Il rejoint le camp.", a.name));
+                    } else if !a.tamed {
+                        state.log("Il faut 6 Rations pour apprivoiser cet animal.");
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -973,6 +1036,22 @@ fn handle_context_actions(
             if let Ok((mut c, tr)) = colonists.get_mut(e) {
                 c.post = tr.translation;
                 state.log(format!("Poste defensif de {} defini ici.", c.name));
+            }
+        }
+    }
+
+    for inter in &heal_q {
+        if *inter != Interaction::Pressed { continue; }
+        if let Some(SelectedKind::Colonist(e)) = sel.selected {
+            if state.meds > 0 {
+                if let Ok((mut c, _)) = colonists.get_mut(e) {
+                    state.meds -= 1;
+                    c.health = (c.health + 55.0).min(100.0);
+                    c.injured = false;
+                    state.log(format!("{} soigne(e) avec un Kit medical !", c.name));
+                }
+            } else {
+                state.log("Aucun Kit medical ! Fabriquez-en dans l'Atelier.");
             }
         }
     }
@@ -1028,6 +1107,7 @@ fn handle_hud_buttons(
                 SpeedAction::X1 => { state.paused = false; state.speed = 1.0; }
                 SpeedAction::X2 => { state.paused = false; state.speed = 2.0; }
                 SpeedAction::X4 => { state.paused = false; state.speed = 4.0; }
+                SpeedAction::ToggleCraft => sel.crafting_open = !sel.crafting_open,
                 SpeedAction::OpenMenu => next_state.set(AppScreen::Paused),
             },
             Interaction::Hovered => *bg = BackgroundColor(BG_BTN_HOVER),

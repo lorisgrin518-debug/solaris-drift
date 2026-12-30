@@ -2,7 +2,11 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::buildings::{BuildStatus, Building};
-use crate::state::{ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, TriggerRaidEvent};
+use crate::colonists::Colonist;
+use crate::state::{
+    ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
+    SpawnVfxEvent, TriggerRaidEvent,
+};
 use crate::world::{AlienNest, SharedMaterials};
 
 pub struct FaunaPlugin;
@@ -229,16 +233,41 @@ fn update_resonance_and_raids(
 
 fn update_hostiles(
     time: Res<Time>,
-    state: Res<ColonyState>,
+    mut state: ResMut<ColonyState>,
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
+    mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut hostiles: Query<(&mut HostileCreature, &mut Transform)>,
     buildings: Query<(Entity, &Building, &Transform), Without<HostileCreature>>,
+    mut colonists: Query<(&mut Colonist, &Transform), (Without<HostileCreature>, Without<Building>)>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
+    let mut rng = rand::thread_rng();
 
     for (mut h, mut tr) in &mut hostiles {
         h.attack_cd = (h.attack_cd - dt).max(0.0);
+
+        // Si un colon est tout proche (< 4.2m), la créature peut l'attaquer
+        if h.attack_cd <= 0.0 {
+            if let Some((mut col, ctr)) = colonists
+                .iter_mut()
+                .find(|(c, ctr)| c.health > 0.0 && ctr.translation.distance(tr.translation) < 4.2)
+            {
+                let dmg = h.dmg * col.armor.dmg_mult();
+                col.health = (col.health - dmg).max(0.0);
+                if rng.gen_bool(0.28) && !col.injured {
+                    col.injured = true;
+                    state.log(format!("{} a ete blesse(e) ! Utilisez un Kit medical.", col.name));
+                }
+                vfx_ev.send(SpawnVfxEvent::Spark {
+                    pos: ctr.translation + Vec3::Y * 1.1,
+                    color: Color::srgb(1.0, 0.25, 0.15),
+                });
+                h.attack_cd = 1.35;
+                continue;
+            }
+        }
+
         let target = buildings
             .iter()
             .filter(|(_, b, _)| b.status != BuildStatus::Ruined)
@@ -256,6 +285,17 @@ fn update_hostiles(
             tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover;
         } else if h.attack_cd <= 0.0 {
             dmg_ev.send(DamageBuildingEvent { target: b_ent, amount: h.dmg, from: tr.translation });
+            if h.kind == HostileKind::Spitter {
+                vfx_ev.send(SpawnVfxEvent::Laser {
+                    from: tr.translation + Vec3::Y * 0.8,
+                    to: b_tr.translation + Vec3::Y * 1.0,
+                    color: Color::srgb(0.45, 0.95, 0.2),
+                });
+            }
+            vfx_ev.send(SpawnVfxEvent::Spark {
+                pos: b_tr.translation + Vec3::Y * 1.0,
+                color: Color::srgb(1.0, 0.65, 0.2),
+            });
             h.attack_cd = 1.25;
         }
     }
@@ -265,6 +305,7 @@ fn update_turrets(
     mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
+    mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut buildings: Query<(&mut Building, &Transform)>,
     mut hostiles: Query<(Entity, &mut HostileCreature, &Transform), Without<Building>>,
 ) {
@@ -276,16 +317,25 @@ fn update_turrets(
         let e = b.efficiency();
         b.turret_cd = (b.turret_cd - dt).max(0.0);
         if e <= 0.0 || b.turret_cd > 0.0 { continue; }
-        if let Some((h_ent, mut h, _)) = hostiles
+        if let Some((h_ent, mut h, htr)) = hostiles
             .iter_mut()
             .find(|(_, _, htr)| htr.translation.distance(b_tr.translation) < 20.0)
         {
             h.hp -= 15.0 * e;
-            b.turret_cd = 1.4 / e.max(0.35);
+            b.turret_cd = 1.25 / e.max(0.35);
+            vfx_ev.send(SpawnVfxEvent::Laser {
+                from: b_tr.translation + Vec3::Y * 2.1,
+                to: htr.translation + Vec3::Y * 0.7,
+                color: Color::srgb(1.0, 0.55, 0.12),
+            });
+            vfx_ev.send(SpawnVfxEvent::Spark {
+                pos: htr.translation + Vec3::Y * 0.7,
+                color: Color::srgb(1.0, 0.75, 0.25),
+            });
             if h.hp <= 0.0 {
                 *state.kills.entry(h.kind.name().into()).or_insert(0) += 1;
-                state.crystal += 2.0;
-                commands.entity(h_ent).despawn();
+                state.crystal += 2.5;
+                commands.entity(h_ent).despawn_recursive();
             }
         }
     }
@@ -293,16 +343,26 @@ fn update_turrets(
 
 fn update_peaceful(
     time: Res<Time>,
-    state: Res<ColonyState>,
+    mut state: ResMut<ColonyState>,
     mut q: Query<(&mut PeacefulAnimal, &mut Transform)>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
     let mut rng = rand::thread_rng();
     for (mut a, mut tr) in &mut q {
+        if a.tamed {
+            // Les animaux apprivoisés produisent des ressources près du camp
+            state.food += 0.28 * dt;
+        }
         if tr.translation.distance(a.wander) < 1.5 {
-            let nx = (tr.translation.x + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0);
-            let nz = (tr.translation.z + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0);
+            let (nx, nz) = if a.tamed {
+                (rng.gen_range(-14.0..14.0), rng.gen_range(-14.0..14.0))
+            } else {
+                (
+                    (tr.translation.x + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0),
+                    (tr.translation.z + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0),
+                )
+            };
             a.wander = ground_pos(nx, nz, 0.0);
         }
         let dir = (a.wander - tr.translation).with_y(0.0);

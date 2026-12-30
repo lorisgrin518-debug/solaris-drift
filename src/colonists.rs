@@ -1,7 +1,11 @@
 use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
-use crate::state::{ground_pos, height_at, AppScreen, ColonyState, SelectedKind, Selection, TriggerRaidEvent};
+use crate::fauna::HostileCreature;
+use crate::state::{
+    ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind,
+    Selection, SpawnVfxEvent, TriggerRaidEvent, WeaponKind,
+};
 use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode, SharedMaterials};
 
 pub struct ColonistsPlugin;
@@ -10,7 +14,10 @@ impl Plugin for ColonistsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostStartup, spawn_colonists)
             .add_systems(Update, update_selection_rings)
-            .add_systems(Update, update_colonists.run_if(in_state(AppScreen::Playing)));
+            .add_systems(
+                Update,
+                (update_colonists, colonist_combat).run_if(in_state(AppScreen::Playing)),
+            );
     }
 }
 
@@ -35,6 +42,10 @@ pub struct Colonist {
     pub post: Vec3,
     pub order: ColonistOrder,
     pub status: &'static str,
+    pub weapon: WeaponKind,
+    pub armor: ArmorKind,
+    pub injured: bool,
+    pub fire_cd: f32,
     pub work_timer: f32,
     pub walk_phase: f32,
 }
@@ -91,6 +102,10 @@ fn spawn_colonists(
                     post: pos,
                     order: ColonistOrder::Auto,
                     status: "Pret",
+                    weapon: WeaponKind::LaserPistol,
+                    armor: ArmorKind::Suit,
+                    injured: false,
+                    fire_cd: 0.0,
                     work_timer: 0.0,
                     walk_phase: i as f32,
                 },
@@ -136,6 +151,7 @@ fn update_colonists(
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
     mut raid_ev: EventWriter<TriggerRaidEvent>,
+    mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(&mut Colonist, &mut Transform)>,
     mut buildings: Query<(Entity, &mut Building, &Transform), Without<Colonist>>,
     mut parts: Query<(&mut BuildingPart, &mut Visibility)>,
@@ -147,13 +163,22 @@ fn update_colonists(
     if dt <= 0.0 { return; }
     let hours = dt / 10.0;
 
+    let has_medbay = buildings.iter().any(|(_, b, _)| b.kind == BuildingType::Medbay && b.efficiency() > 0.2);
+
     for (mut c, mut tr) in &mut colonists {
         if c.health <= 0.0 {
             c.status = "Decede";
             continue;
         }
+        // Soin passif si Infirmerie alimentée
+        if has_medbay && c.health < 100.0 {
+            c.health = (c.health + 1.8 * dt).min(100.0);
+            if c.health > 85.0 { c.injured = false; }
+        }
+        let spd_mult = if c.injured { 0.72 } else { 1.0 };
+
         // Besoins vitaux
-        let heat = if state.temp_c > 35.0 { 1.6 } else { 1.0 };
+        let heat = if state.temp_c > 35.0 { 1.6 * c.armor.dmg_mult() } else { 1.0 };
         c.water = (c.water - 3.6 * heat * hours).max(0.0);
         c.food = (c.food - 2.6 * hours).max(0.0);
         c.rest = (c.rest - 3.2 * hours).max(0.0);
@@ -175,7 +200,7 @@ fn update_colonists(
         // Mode Alerte 1 clic : retour immédiat au poste défensif
         if state.alert {
             c.status = "Poste defensif";
-            move_toward(&mut tr, c.post, 3.8 * dt, &mut c.walk_phase);
+            move_toward(&mut tr, c.post, 3.8 * spd_mult * dt, &mut c.walk_phase);
             continue;
         }
 
@@ -184,7 +209,7 @@ fn update_colonists(
             ColonistOrder::MoveTo(goal) => {
                 c.status = "En deplacement";
                 if tr.translation.distance(goal) > 0.7 {
-                    move_toward(&mut tr, goal, 3.8 * dt, &mut c.walk_phase);
+                    move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c.walk_phase);
                 } else {
                     c.order = ColonistOrder::Auto;
                     c.status = "Pret";
@@ -197,7 +222,7 @@ fn update_colonists(
                     c.status = "Recolte (ordre)";
                     let n_pos = ntr.translation;
                     if tr.translation.distance(n_pos) > 2.3 {
-                        move_toward(&mut tr, n_pos, 3.4 * dt, &mut c.walk_phase);
+                        move_toward(&mut tr, n_pos, 3.4 * spd_mult * dt, &mut c.walk_phase);
                     } else {
                         c.work_timer += dt;
                         if c.work_timer >= 3.5 {
@@ -230,13 +255,27 @@ fn update_colonists(
                         continue;
                     }
                     c.status = "Attaque nid";
-                    if tr.translation.distance(ntr.translation) > 9.0 {
-                        move_toward(&mut tr, ntr.translation, 3.4 * dt, &mut c.walk_phase);
+                    if tr.translation.distance(ntr.translation) > c.weapon.range() {
+                        move_toward(&mut tr, ntr.translation, 3.4 * spd_mult * dt, &mut c.walk_phase);
                     } else {
                         c.work_timer += dt;
-                        if c.work_timer >= 1.1 {
+                        if c.work_timer >= 1.0 {
                             c.work_timer = 0.0;
-                            nest.hp = (nest.hp - 18.0).max(0.0);
+                            let laser_col = if c.weapon == WeaponKind::PlasmaRifle {
+                                Color::srgb(0.25, 0.95, 1.0)
+                            } else {
+                                Color::srgb(1.0, 0.78, 0.25)
+                            };
+                            vfx_ev.send(SpawnVfxEvent::Laser {
+                                from: tr.translation + Vec3::Y * 1.15,
+                                to: ntr.translation + Vec3::Y * 1.2,
+                                color: laser_col,
+                            });
+                            vfx_ev.send(SpawnVfxEvent::Spark {
+                                pos: ntr.translation + Vec3::Y * 1.2,
+                                color: laser_col,
+                            });
+                            nest.hp = (nest.hp - c.weapon.dmg()).max(0.0);
                             if nest.hp <= 0.0 {
                                 nest.alive = false;
                                 state.resonance = (state.resonance - 25.0).max(0.0);
@@ -385,5 +424,50 @@ fn move_toward(tr: &mut Transform, goal: Vec3, step: f32, phase: &mut f32) {
         let look = tr.translation + d;
         let y = tr.translation.y;
         tr.look_at(Vec3::new(look.x, y, look.z), Vec3::Y);
+    }
+}
+
+fn colonist_combat(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut state: ResMut<ColonyState>,
+    mut vfx_ev: EventWriter<SpawnVfxEvent>,
+    mut colonists: Query<(&mut Colonist, &Transform)>,
+    mut hostiles: Query<(Entity, &mut HostileCreature, &Transform), Without<Colonist>>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt <= 0.0 { return; }
+
+    for (mut c, ctr) in &mut colonists {
+        if c.health <= 0.0 { continue; }
+        c.fire_cd = (c.fire_cd - dt).max(0.0);
+        if c.fire_cd > 0.0 { continue; }
+        let range = c.weapon.range();
+        if let Some((h_ent, mut h, htr)) = hostiles
+            .iter_mut()
+            .find(|(_, h, htr)| h.hp > 0.0 && htr.translation.distance(ctr.translation) <= range)
+        {
+            let col = if c.weapon == WeaponKind::PlasmaRifle {
+                Color::srgb(0.22, 0.95, 1.0)
+            } else {
+                Color::srgb(1.0, 0.80, 0.25)
+            };
+            h.hp -= c.weapon.dmg();
+            c.fire_cd = 1.05;
+            vfx_ev.send(SpawnVfxEvent::Laser {
+                from: ctr.translation + Vec3::Y * 1.15,
+                to: htr.translation + Vec3::Y * 0.7,
+                color: col,
+            });
+            vfx_ev.send(SpawnVfxEvent::Spark {
+                pos: htr.translation + Vec3::Y * 0.7,
+                color: col,
+            });
+            if h.hp <= 0.0 {
+                *state.kills.entry(h.kind.name().into()).or_insert(0) += 1;
+                state.crystal += 3.0;
+                commands.entity(h_ent).despawn_recursive();
+            }
+        }
     }
 }

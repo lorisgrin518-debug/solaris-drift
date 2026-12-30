@@ -39,10 +39,11 @@ pub enum BuildingType {
 }
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 12] = [
+    pub const ALL: [BuildingType; 14] = [
         Self::Shelter, Self::Condenser, Self::Solar, Self::Battery,
         Self::Campfire, Self::Depot, Self::Collector, Self::Farm,
-        Self::Wall, Self::Turret, Self::Absorber, Self::Medbay,
+        Self::Kitchen, Self::Workshop, Self::Medbay,
+        Self::Wall, Self::Turret, Self::Absorber,
     ];
 
     pub fn name(self) -> &'static str {
@@ -252,6 +253,101 @@ impl ColonyState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum WeaponKind {
+    LaserPistol,
+    PlasmaRifle,
+}
+
+impl WeaponKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LaserPistol => "Pistolet laser",
+            Self::PlasmaRifle => "Fusil a plasma",
+        }
+    }
+    pub fn dmg(self) -> f32 {
+        match self {
+            Self::LaserPistol => 14.0,
+            Self::PlasmaRifle => 28.0,
+        }
+    }
+    pub fn range(self) -> f32 {
+        match self {
+            Self::LaserPistol => 11.0,
+            Self::PlasmaRifle => 16.5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ArmorKind {
+    Suit,
+    CompositeArmor,
+}
+
+impl ArmorKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Suit => "Combinaison",
+            Self::CompositeArmor => "Armure composite",
+        }
+    }
+    pub fn dmg_mult(self) -> f32 {
+        match self {
+            Self::Suit => 1.0,
+            Self::CompositeArmor => 0.55,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DilemmaChoice {
+    pub title: &'static str,
+    pub desc: &'static str,
+    pub option_a: &'static str,
+    pub option_b: &'static str,
+    pub id: u8,
+}
+
+#[derive(Resource, Default)]
+pub struct ActiveDilemma {
+    pub current: Option<DilemmaChoice>,
+    pub timer: f32,
+    pub next_index: usize,
+}
+
+pub const DILEMMAS: [DilemmaChoice; 4] = [
+    DilemmaChoice {
+        id: 0,
+        title: "PLUIE DE METEORITES CRISTALLINES",
+        desc: "Des fragments de cristal tombent a proximite du camp. Leurs vibrations attirent la faune locale.",
+        option_a: "Recuperer les eclats (+22 Cristal, +12 Ferr., +18% Resonance)",
+        option_b: "Mettre le camp a l'abri (-10% Resonance, +10 Rations)",
+    },
+    DilemmaChoice {
+        id: 1,
+        title: "CAPSULE DE SECOURS ORBITALE",
+        desc: "Une capsule de votre vaisseau s'est ecrasee dans les dunes. Sa balise gronde deja.",
+        option_a: "Forcer la soute (+25 Ferr., +2 Kits med., +3 Repas, ASSAUT!)",
+        option_b: "Scanner la balise a distance (+35 Science, +12 Cristal)",
+    },
+    DilemmaChoice {
+        id: 2,
+        title: "SURCHARGE SOLAIRE IMMINENTE",
+        desc: "Une vague magnetique traverse Khepri-IV. Vos capteurs peuvent capter l'energie ou la dissiper.",
+        option_a: "Capturer la vague (+18 Cristal, +25 Science, +14% Resonance)",
+        option_b: "Proteger les condenseurs (+18 Eau, -8% Resonance)",
+    },
+    DilemmaChoice {
+        id: 3,
+        title: "MIGRATION DE DROMACRISTAUX",
+        desc: "Un troupeau pacifique traverse l'oasis. Vos botanistes proposent un echange d'eau.",
+        option_a: "Partager l'eau (-10 Eau -> +22 Rations, +2 Repas, +15 Science)",
+        option_b: "Observer sans intervenir (+12 Science, +8 Cristal)",
+    },
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SelectedKind {
     Colonist(Entity),
@@ -259,6 +355,7 @@ pub enum SelectedKind {
     Resource(Entity),
     Nest(Entity),
     Monolith(Entity),
+    Animal(Entity),
 }
 
 #[derive(Resource, Default)]
@@ -266,6 +363,7 @@ pub struct Selection {
     pub build_mode: Option<BuildingType>,
     pub selected: Option<SelectedKind>,
     pub cursor_world: Option<Vec3>,
+    pub crafting_open: bool,
 }
 
 #[derive(Event)]
@@ -279,6 +377,13 @@ pub struct DamageBuildingEvent {
 pub struct TriggerRaidEvent {
     pub size: usize,
     pub label: String,
+}
+
+#[derive(Event, Clone, Copy)]
+pub enum SpawnVfxEvent {
+    Laser { from: Vec3, to: Vec3, color: Color },
+    Spark { pos: Vec3, color: Color },
+    MovePing { pos: Vec3 },
 }
 
 // --- Relief procédural déterministe des dunes de Khepri-IV ---
