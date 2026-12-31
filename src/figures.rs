@@ -6,7 +6,7 @@ use std::time::Duration;
 use bevy::animation::RepeatAnimation;
 use bevy::prelude::*;
 
-use crate::buildings::Building;
+use crate::buildings::{deck, Building, DECK_TOP};
 use crate::colonists::{profiles, Colonist, ColonistOrder, SHELTER_BEDS};
 use crate::state::{height_at, BuildingType, ColonyState, WeaponKind};
 use crate::world::{NodeKind, ResourceNode, SharedMaterials};
@@ -364,6 +364,12 @@ fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Buildi
     }
 }
 
+/// De combien monter pour se tenir sur le plancher d'un bâtiment.
+fn step_up(kind: BuildingType, site: Vec3, at: Vec3) -> f32 {
+    let on_deck = deck(kind).is_some_and(|half| (at.x - site.x).abs() < half.x && (at.z - site.z).abs() < half.y);
+    if on_deck { (site.y + DECK_TOP - at.y).max(0.0) } else { 0.0 }
+}
+
 /// Couche ou relève le corps en douceur.
 fn pose(
     time: Res<Time>,
@@ -376,18 +382,27 @@ fn pose(
         let in_bed = f.bed.and_then(|(site, slot)| {
             let (b, at) = sites.get(site).ok()?;
             let place = sleeping_place(b.kind, slot)?;
-            let mut feet = at.translation + place;
+            let mut feet = at.translation + at.rotation * place;
             // Hors du plancher, on suit le relief
+            let mut lean = at.rotation;
             if place.z > 2.0 {
                 feet.y = height_at(feet.x, feet.z) + place.y;
+                lean = Quat::IDENTITY;
             }
             let owner = crew.get(f.owner).ok()?;
             let back = owner.rotation.inverse();
-            Some(Transform::from_translation(back * (feet - owner.translation)).with_rotation(back * lying().rotation))
+            Some(Transform::from_translation(back * (feet - owner.translation)).with_rotation(back * lean * lying().rotation))
         });
         let goal = match f.gesture {
             Gesture::Sleep => in_bed.unwrap_or_else(lying),
-            _ => standing(),
+            _ => {
+                // Sur un plancher surélevé, on marche dessus et non dans le sable en dessous
+                let mut up = standing();
+                if let Ok(owner) = crew.get(f.owner) {
+                    up.translation.y += sites.iter().map(|(b, at)| step_up(b.kind, at.translation, owner.translation)).fold(0.0, f32::max);
+                }
+                up
+            }
         };
         if tr.translation.distance(goal.translation) > 0.001 || tr.rotation.angle_between(goal.rotation) > 0.001 {
             tr.translation = tr.translation.lerp(goal.translation, k);

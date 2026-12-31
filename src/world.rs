@@ -11,6 +11,7 @@ use crate::map::{set_relief, MapCode, MapLayout};
 use crate::props::{crystal_mesh, rock_mesh, tuft_mesh};
 use crate::research::{Research, Species};
 use crate::session::NewGameSet;
+use crate::models::BuildingModels;
 use crate::state::{ground_pos, height_at, AppScreen, MAP_HALF};
 
 pub struct WorldPlugin;
@@ -51,6 +52,7 @@ pub struct SharedMaterials {
     pub petal: Handle<StandardMaterial>,
     pub berry: Handle<StandardMaterial>,
     pub sand: Handle<StandardMaterial>,
+    pub models: BuildingModels,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -225,6 +227,7 @@ fn setup_materials(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    assets: Res<AssetServer>,
 ) {
     let sand_normal = images.add(generate_sand_normal_image());
     let mut matte = |r: f32, g: f32, b: f32, double_sided: bool| {
@@ -243,7 +246,24 @@ fn setup_materials(
     let plant = matte(0.42, 0.66, 0.24, true);
     let dry_grass = matte(0.72, 0.58, 0.27, true);
     let gourd = matte(0.90, 0.62, 0.30, false);
+    let crystal = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.24, 0.96, 0.90, 0.92),
+        emissive: LinearRgba::rgb(0.4, 3.2, 3.0),
+        perceptual_roughness: 0.12,
+        metallic: 0.1,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let amber = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.72, 0.25),
+        emissive: LinearRgba::rgb(3.2, 1.5, 0.2),
+        perceptual_roughness: 0.18,
+        ..default()
+    });
+    let (models, raw_textures) = BuildingModels::load(&assets, &mut materials, &crystal, &amber);
+    commands.insert_resource(raw_textures);
     commands.insert_resource(SharedMaterials {
+        models,
         gourd,
         aloe: materials.add(StandardMaterial {
             base_color: Color::srgb(0.38, 0.78, 0.66),
@@ -305,20 +325,8 @@ fn setup_materials(
             perceptual_roughness: 0.88,
             ..default()
         }),
-        crystal: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.24, 0.96, 0.90, 0.92),
-            emissive: LinearRgba::rgb(0.4, 3.2, 3.0),
-            perceptual_roughness: 0.12,
-            metallic: 0.1,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
-        amber: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.72, 0.25),
-            emissive: LinearRgba::rgb(3.2, 1.5, 0.2),
-            perceptual_roughness: 0.18,
-            ..default()
-        }),
+        crystal,
+        amber,
         cactus: materials.add(StandardMaterial {
             base_color: Color::srgb(0.36, 0.56, 0.28),
             perceptual_roughness: 0.8,

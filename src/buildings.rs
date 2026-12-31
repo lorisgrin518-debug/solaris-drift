@@ -5,7 +5,7 @@ use crate::food::Field;
 use crate::props::{crystal_mesh, tuft_mesh};
 use crate::session::NewGameSet;
 use crate::state::{
-    ground_pos, height_at, step_grid, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, Weather,
+    height_at, step_grid, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, Weather,
     BASE_STORAGE, BATTERY_WH, DEPOT_STORAGE,
 };
 use crate::world::SharedMaterials;
@@ -121,6 +121,26 @@ pub struct FallingDebris {
     pub life: f32,
 }
 
+/// Dessus du plancher, au-dessus du pied du bâtiment.
+pub const DECK_TOP: f32 = 0.16;
+
+/// Demi-taille du plancher sur lequel on marche.
+pub fn deck(kind: BuildingType) -> Option<Vec2> {
+    match kind {
+        BuildingType::Shelter => Some(Vec2::new(2.0, 1.7)),
+        BuildingType::Depot => Some(Vec2::new(1.7, 1.7)),
+        _ => None,
+    }
+}
+
+/// Hauteur du pied : un plancher se pose sur le point le plus haut du terrain, des pilotis comblent le reste.
+pub fn footing(kind: BuildingType, x: f32, z: f32) -> f32 {
+    let half = deck(kind).unwrap_or_default();
+    let steps = [-1.0, 0.0, 1.0];
+    let spots = steps.iter().flat_map(|i| steps.iter().map(move |j| height_at(x + i * half.x, z + j * half.y)));
+    if half == Vec2::ZERO { height_at(x, z) } else { spots.fold(f32::MIN, f32::max) }
+}
+
 pub fn spawn_building(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -137,13 +157,46 @@ pub fn spawn_building(
             } else {
                 Building { hp: 1.0, progress: 0.0, status: BuildStatus::Blueprint, ..Building::built(kind) }
             },
-            Transform::from_translation(ground_pos(x, z, 0.0)),
+            Transform::from_xyz(x, footing(kind, x, z), z),
             Visibility::default(),
         ))
         .id();
 
     if kind == BuildingType::Field {
         commands.entity(entity).insert(Field::default());
+    }
+
+    if let Some(pieces) = shared.models.pieces(kind) {
+        commands.entity(entity).with_children(|p| {
+            for piece in pieces {
+                let mut part = p.spawn((
+                    BuildingPart {
+                        parent_building: entity,
+                        local_dir: piece.pos.with_y(0.0).normalize_or_zero(),
+                        dmg: 0.0,
+                        core: piece.core,
+                        attached: true,
+                    },
+                    Transform::from_translation(piece.pos),
+                    Visibility::default(),
+                ));
+                if let Some(motion) = piece.motion {
+                    part.insert(motion);
+                }
+                part.with_children(|q| {
+                    for (mesh, material) in &piece.looks {
+                        q.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+                    }
+                });
+            }
+            if kind == BuildingType::Campfire {
+                p.spawn((
+                    PointLight { color: Color::srgb(1.0, 0.55, 0.2), intensity: 260_000.0, range: 18.0, ..default() },
+                    Transform::from_xyz(0.0, 0.55, 0.0),
+                ));
+            }
+        });
+        return entity;
     }
 
     let mut add_part = |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, pos: Vec3, rot: Quat, core: bool| {
@@ -170,32 +223,8 @@ pub fn spawn_building(
     let v = Vec3::new;
     let s = shared;
     match kind {
-        BuildingType::Depot => {
-            add_part(meshes.add(Cuboid::new(3.4, 0.16, 3.4)), s.wood.clone(), v(0.0, 0.08, 0.0), id, true);
-            for (x, z, h, crate_mat) in [(-0.9, -0.9, 0.9, &s.wood), (0.2, -1.0, 0.7, &s.rust), (-0.9, 0.2, 0.7, &s.scrap)] {
-                add_part(meshes.add(Cuboid::new(0.95, h, 0.95)), crate_mat.clone(), v(x, 0.16 + h * 0.5, z), Quat::from_rotation_y(x * 0.15), false);
-            }
-            add_part(meshes.add(Cuboid::new(0.75, 0.6, 0.75)), s.wood.clone(), v(-0.85, 1.36, -0.85), Quat::from_rotation_y(0.35), false);
-            for (x, z) in [(1.1, 0.9), (0.4, 1.1), (1.2, 0.1)] {
-                add_part(meshes.add(Cylinder::new(0.32, 0.85)), s.rust.clone(), v(x, 0.58, z), id, false);
-                add_part(meshes.add(Cylinder::new(0.34, 0.07)), s.scrap.clone(), v(x, 0.80, z), id, false);
-            }
-        }
-        BuildingType::Shelter => {
-            // Cabane ouverte vers la caméra : murs bas, deux lits et toit partiel
-            add_part(meshes.add(Cuboid::new(4.0, 0.16, 3.4)), s.wood.clone(), v(0.0, 0.08, 0.0), id, true);
-            add_part(meshes.add(Cuboid::new(4.0, 1.9, 0.14)), s.sandstone.clone(), v(0.0, 1.1, -1.63), id, false);
-            add_part(meshes.add(Cuboid::new(0.14, 1.9, 3.3)), s.sandstone.clone(), v(-1.93, 1.1, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(0.14, 0.8, 3.3)), s.sandstone.clone(), v(1.93, 0.55, 0.0), id, false);
-            for (x, z, h) in [(-1.93, 1.6, 2.1), (1.93, 1.6, 2.1), (-1.93, -1.6, 2.6), (1.93, -1.6, 2.6)] {
-                add_part(meshes.add(Cylinder::new(0.09, h)), s.wood.clone(), v(x, h * 0.5, z), id, false);
-            }
-            add_part(meshes.add(Cuboid::new(4.3, 0.08, 1.7)), s.fabric.clone(), v(0.0, 2.42, -1.0), Quat::from_rotation_x(0.16), false);
-            for x in [-1.1, 0.7] {
-                add_part(meshes.add(Cuboid::new(0.95, 0.28, 2.0)), s.wood.clone(), v(x, 0.32, -0.4), id, false);
-                add_part(meshes.add(Cuboid::new(0.85, 0.16, 1.9)), s.fabric.clone(), v(x, 0.53, -0.4), id, false);
-                add_part(meshes.add(Cuboid::new(0.86, 0.06, 1.1)), s.red.clone(), v(x, 0.63, 0.0), id, false);
-            }
+        BuildingType::Depot | BuildingType::Shelter | BuildingType::Solar | BuildingType::Condenser | BuildingType::Campfire => {
+            unreachable!("modele fait dans Blender")
         }
         BuildingType::Room => {
             // Petite chambre à un lit, ouverte vers la caméra : tapis, chevet et lampe
@@ -245,17 +274,6 @@ pub fn spawn_building(
             add_part(meshes.add(Cylinder::new(0.3, 0.6)), s.rust.clone(), v(0.75, 0.46, -1.05), id, false);
             add_part(meshes.add(Cylinder::new(0.32, 0.06)), s.fabric.clone(), v(0.75, 0.78, -1.05), id, false);
         }
-        BuildingType::Solar => {
-            add_part(meshes.add(Cylinder::new(0.6, 0.3)), s.basalt.clone(), v(0.0, 0.15, 0.0), id, true);
-            add_part(meshes.add(Cylinder::new(0.1, 1.4)), s.scrap.clone(), v(0.0, 0.9, 0.0), id, false);
-            let tilt = Quat::from_rotation_x(0.45);
-            for x in [-0.72, 0.72] {
-                add_part(meshes.add(Cuboid::new(1.36, 0.08, 1.7)), s.solar_panel.clone(), v(x, 1.7, 0.0), tilt, false);
-                for z in [-0.42, 0.0, 0.42] {
-                    add_part(meshes.add(Cuboid::new(1.36, 0.02, 0.03)), s.scrap.clone(), tilt * v(x, 0.05, z) + v(0.0, 1.7, 0.0), tilt, false);
-                }
-            }
-        }
         BuildingType::Battery => {
             add_part(meshes.add(Cuboid::new(2.2, 0.16, 1.3)), s.basalt.clone(), v(0.0, 0.08, 0.0), id, true);
             for x in [-0.68, 0.0, 0.68] {
@@ -263,35 +281,6 @@ pub fn spawn_building(
                 add_part(meshes.add(Cuboid::new(0.30, 0.55, 0.04)), s.amber.clone(), v(x, 0.72, 0.42), id, false);
                 add_part(meshes.add(Cylinder::new(0.08, 0.16)), s.rust.clone(), v(x, 1.28, 0.0), id, false);
             }
-        }
-        BuildingType::Condenser => {
-            add_part(meshes.add(Cylinder::new(1.1, 0.25)), s.basalt.clone(), v(0.0, 0.12, 0.0), id, true);
-            add_part(meshes.add(Cylinder::new(0.55, 1.3)), s.crystal.clone(), v(0.0, 0.95, 0.0), id, false);
-            for a in 0..3 {
-                let a = a as f32 / 3.0 * TAU;
-                add_part(meshes.add(Cylinder::new(0.06, 2.5)), s.scrap.clone(), v(a.cos() * 0.8, 1.3, a.sin() * 0.8), id, false);
-            }
-            // Entonnoir collecteur de rosée
-            add_part(meshes.add(ConicalFrustum { radius_top: 1.35, radius_bottom: 0.3, height: 0.7 }), s.fabric.clone(), v(0.0, 2.35, 0.0), id, false);
-            add_part(meshes.add(Cylinder::new(0.38, 0.8)), s.wood.clone(), v(1.25, 0.4, 0.5), id, false);
-        }
-        BuildingType::Campfire => {
-            add_part(meshes.add(Cylinder::new(0.75, 0.06)), s.soil.clone(), v(0.0, 0.03, 0.0), id, true);
-            for k in 0..9 {
-                let a = k as f32 / 9.0 * TAU;
-                add_part(meshes.add(crate::props::rock_mesh(0.2, k)), s.basalt.clone(), v(a.cos() * 0.78, 0.1, a.sin() * 0.78), id, false);
-            }
-            for k in 0..5 {
-                let turn = Quat::from_rotation_y(k as f32 / 5.0 * TAU);
-                add_part(meshes.add(Cylinder::new(0.07, 0.95)), s.wood.clone(), turn * v(0.24, 0.36, 0.0), turn * Quat::from_rotation_z(0.6), false);
-            }
-            add_part(meshes.add(Cone::new(0.27, 0.85)), s.amber.clone(), v(0.0, 0.5, 0.0), id, false);
-            commands.entity(entity).with_children(|p| {
-                p.spawn((
-                    PointLight { color: Color::srgb(1.0, 0.55, 0.2), intensity: 260_000.0, range: 18.0, ..default() },
-                    Transform::from_xyz(0.0, 1.2, 0.0),
-                ));
-            });
         }
         BuildingType::Wall => {
             // Palissade de pieux taillés sur un soubassement de basalte
@@ -566,8 +555,7 @@ fn update_buildings(
     let mut rng = rand::thread_rng();
     for (ent, mut b, mut tr) in &mut buildings {
         b.shake = (b.shake - rdt * 1.5).max(0.0);
-        let base_pos = ground_pos(tr.translation.x, tr.translation.z, 0.0);
-        tr.translation.y = base_pos.y;
+        tr.translation.y = footing(b.kind, tr.translation.x, tr.translation.z);
         tr.rotation = Quat::from_euler(EulerRot::XYZ, b.tilt.x, 0.0, b.tilt.y);
         if b.shake > 0.01 {
             tr.rotation *= Quat::from_rotation_z(rng.gen_range(-b.shake..b.shake) * 0.4);
@@ -669,6 +657,17 @@ mod tests {
         assert_eq!((stored, on), (0.0, false));
         // Sans batterie, la nuit coupe le courant
         assert_eq!(step_grid(0.0, 0.0, 0.0, 4.0, 1.0), (0.0, false));
+    }
+
+    #[test]
+    fn a_floor_is_never_buried_in_the_slope() {
+        for (x, z) in [(-5.0, 2.0), (0.0, 0.0), (18.0, -22.0), (-30.0, 14.0)] {
+            let foot = footing(BuildingType::Shelter, x, z);
+            for (dx, dz) in [(-2.0, -1.7), (2.0, -1.7), (-2.0, 1.7), (2.0, 1.7), (0.0, 0.0)] {
+                assert!(foot >= height_at(x + dx, z + dz));
+            }
+        }
+        assert_eq!(footing(BuildingType::Campfire, 4.0, 3.0), height_at(4.0, 3.0));
     }
 
     #[test]

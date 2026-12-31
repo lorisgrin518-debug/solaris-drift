@@ -564,6 +564,47 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_before_the_new_models_still_opens() {
+        use crate::buildings::{BuildStatus, BuildingPart};
+        use crate::state::BuildingType;
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = std::env::temp_dir().join(format!("solaris-old-save-test-{}", std::process::id()));
+        let path = dir.join("partie.json");
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let shelter = world.query::<(Entity, &Building)>().iter(world).find(|(_, b)| b.kind == BuildingType::Shelter).unwrap().0;
+        world.send_event(DamageBuildingEvent { target: shelter, amount: 9999.0, from: Vec3::ZERO });
+        run_hours(&mut app, 0.5);
+        go_to(&mut app, AppScreen::Paused);
+        drop(app);
+        let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for b in old["buildings"].as_array_mut().unwrap() {
+            b["parts"].as_array_mut().unwrap().truncate(3);
+        }
+        std::fs::write(&path, old.to_string()).unwrap();
+
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        app.world_mut()
+            .run_system_once(|file: Res<SaveFile>, mut pending: ResMut<PendingLoad>, mut map: ResMut<MapCode>, mut session: ResMut<GameSession>| {
+                pending.request(file.read().unwrap().unwrap(), &mut map, &mut session);
+            })
+            .unwrap();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let ruined: Vec<Entity> = world.query::<(Entity, &Building)>().iter(world).filter(|(_, b)| b.status == BuildStatus::Ruined).map(|(e, _)| e).collect();
+        assert_eq!(ruined.len(), 1);
+        let mut parts = world.query::<&BuildingPart>();
+        assert!(parts.iter(world).count() > 60);
+        for p in parts.iter(world) {
+            assert_eq!(p.attached, p.core || !ruined.contains(&p.parent_building));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_game_closed_and_reopened_is_exactly_the_same() {
         use crate::buildings::spawn_building;
         use crate::state::{BuildingType, DILEMMAS};

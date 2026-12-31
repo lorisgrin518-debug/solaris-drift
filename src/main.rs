@@ -13,6 +13,7 @@ mod food_ui;
 mod hud;
 mod icons;
 mod map;
+mod models;
 mod monsters;
 mod mood;
 mod mood_panel;
@@ -49,6 +50,7 @@ use map::MapCode;
 use outcome::OutcomePlugin;
 use food::FoodPlugin;
 use food_ui::FoodUiPlugin;
+use models::ModelsPlugin;
 use monsters::MonstersPlugin;
 use mood_panel::MoodPanelPlugin;
 use research_panel::ResearchPanelPlugin;
@@ -101,7 +103,7 @@ fn main() {
             HudPlugin,
             (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
-            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin),
+            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
         .run();
 }

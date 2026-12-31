@@ -406,10 +406,23 @@ fn restore_game(
 
 fn restore_parts(
     mut commands: Commands,
-    buildings: Query<(Entity, &SavedParts, &Children)>,
+    buildings: Query<(Entity, &Building, &SavedParts, &Children)>,
     mut parts: Query<(&mut BuildingPart, &mut Visibility)>,
 ) {
-    for (e, saved, children) in &buildings {
+    for (e, b, saved, children) in &buildings {
+        // Sauvegarde d'avant un changement de modèle : les pièces ne se correspondent plus, on repart de l'état général
+        if children.iter().filter(|c| parts.contains(**c)).count() != saved.0.len() {
+            for child in children {
+                let Ok((mut part, mut vis)) = parts.get_mut(*child) else { continue };
+                part.dmg = 1.0 - b.hp_ratio();
+                if b.status == BuildStatus::Ruined && !part.core {
+                    part.attached = false;
+                    *vis = Visibility::Hidden;
+                }
+            }
+            commands.entity(e).remove::<SavedParts>();
+            continue;
+        }
         let mut states = saved.0.iter();
         for child in children {
             let Ok((mut part, mut vis)) = parts.get_mut(*child) else { continue };
