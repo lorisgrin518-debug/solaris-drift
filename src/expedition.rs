@@ -6,7 +6,6 @@ use crate::colonists::{profiles, spawn_colonist, Away, Colonist};
 use crate::mood::Cause;
 use crate::skills::{Skill, Trait};
 use crate::state::{ground_pos, AppScreen, ColonyState};
-use crate::world::SharedMaterials;
 
 pub struct ExpeditionPlugin;
 
@@ -286,7 +285,6 @@ fn advance_expeditions(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    shared: Res<SharedMaterials>,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
     mut colonists: Query<(&mut Colonist, &mut Transform)>,
@@ -347,7 +345,7 @@ fn advance_expeditions(
         let gate = dest.trailhead();
         let post = ground_pos((id as f32 * 1.57).cos() * 5.0, (id as f32 * 1.57).sin() * 5.0 - 2.5, 0.0);
         let pos = ground_pos(gate.x - 1.5, gate.z, 0.0);
-        let e = spawn_colonist(&mut commands, &mut meshes, &mut materials, &shared, profile, id, pos);
+        let e = spawn_colonist(&mut commands, &mut meshes, &mut materials, profile, id, pos);
         commands.entity(e).entry::<Colonist>().and_modify(move |mut c| {
             c.post = post;
             c.away = Away::Returning;

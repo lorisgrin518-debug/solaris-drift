@@ -12,7 +12,7 @@ use crate::state::{
     ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind,
     Selection, SpawnVfxEvent, TriggerRaidEvent, WeaponKind,
 };
-use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode, SharedMaterials};
+use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode};
 
 pub struct ColonistsPlugin;
 
@@ -90,6 +90,9 @@ pub struct Colonist {
     /// Chambre privée attribuée à ce colon.
     #[serde(skip)]
     pub room: Option<Entity>,
+    /// Lit attitré dans un abri (abri, numéro), quand il n'a pas de chambre.
+    #[serde(skip)]
+    pub bed: Option<(Entity, usize)>,
     /// Éveillé la nuit loin de tout feu.
     in_the_dark: bool,
     pub away: Away,
@@ -144,6 +147,7 @@ impl Colonist {
             last_dish: None,
             mood: Mood::new(),
             room: None,
+            bed: None,
             in_the_dark: false,
             away: Away::Here,
             face: 0,
@@ -344,7 +348,7 @@ pub struct ColonistRing(pub Entity);
 pub struct Profile {
     pub name: &'static str,
     role: &'static str,
-    suit: Color,
+    pub suit: Color,
     skills: Skills,
     traits: &'static [Trait],
     priorities: [Priority; 8],
@@ -424,6 +428,9 @@ pub fn profiles() -> Vec<Profile> {
     ]
 }
 
+/// Lits d'un abri.
+pub const SHELTER_BEDS: usize = 2;
+
 /// Taille de l'équipage au début d'une partie.
 const STARTING_CREW: usize = 4;
 
@@ -431,12 +438,11 @@ fn spawn_colonists(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    shared: Res<SharedMaterials>,
 ) {
     for (i, profile) in profiles().into_iter().take(STARTING_CREW).enumerate() {
         let a = i as f32 * 1.57;
         let pos = ground_pos(a.cos() * 3.5, a.sin() * 3.5 - 2.5, 0.0);
-        spawn_colonist(&mut commands, &mut meshes, &mut materials, &shared, profile, i, pos);
+        spawn_colonist(&mut commands, &mut meshes, &mut materials, profile, i, pos);
     }
 }
 
@@ -444,29 +450,14 @@ pub fn spawn_colonist(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-    shared: &SharedMaterials,
     profile: Profile,
     face: usize,
     pos: Vec3,
 ) -> Entity {
-    let head_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.88, 0.82),
-        perceptual_roughness: 0.4,
-        ..default()
-    });
-    let dark = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.16, 0.18),
-        ..default()
-    });
     let ring_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.25, 0.96, 0.91),
         emissive: LinearRgba::rgb(0.6, 3.0, 2.8),
         unlit: true,
-        ..default()
-    });
-    let suit = materials.add(StandardMaterial {
-        base_color: profile.suit,
-        perceptual_roughness: 0.6,
         ..default()
     });
     let c_ent = commands
@@ -493,15 +484,6 @@ pub fn spawn_colonist(
             Transform::from_xyz(0.0, 0.08, 0.0),
             Visibility::Hidden,
         ));
-        // Jambes + Torse + Épaulières + Bras + Casque + Visière lumineuse + Sac à dos
-        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(-0.14, 0.31, 0.0)));
-        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.14, 0.31, 0.0)));
-        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.48, 0.62, 0.30))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.0, 0.92, 0.0)));
-        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(-0.31, 0.90, 0.05)));
-        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.31, 0.90, 0.05)));
-        p.spawn((Mesh3d(meshes.add(Sphere::new(0.24))), MeshMaterial3d(head_mat.clone()), Transform::from_xyz(0.0, 1.48, 0.0)));
-        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.32, 0.11, 0.10))), MeshMaterial3d(shared.crystal.clone()), Transform::from_xyz(0.0, 1.50, 0.19)));
-        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.42, 0.22))), MeshMaterial3d(shared.scrap.clone()), Transform::from_xyz(0.0, 0.96, -0.24)));
     });
     c_ent
 }
@@ -541,7 +523,12 @@ fn update_colonists(
     let usable = |kind: BuildingType| -> Vec<Vec3> {
         buildings.iter().filter(|(_, b, _)| b.kind == kind && b.efficiency() > 0.0).map(|(_, _, t)| t.translation).collect()
     };
-    let shelters = usable(BuildingType::Shelter);
+    let shelters: Vec<(Entity, Vec3)> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.kind == BuildingType::Shelter && b.efficiency() > 0.0)
+        .map(|(e, _, t)| (e, t.translation))
+        .collect();
+    let shelter_spots: Vec<Vec3> = shelters.iter().map(|(_, p)| *p).collect();
     let campfires = usable(BuildingType::Campfire);
     let tables = usable(BuildingType::Table);
     let games = usable(BuildingType::Leisure);
@@ -577,15 +564,27 @@ fn update_colonists(
         }
     }
 
+    // Sans chambre, chacun garde son lit dans un abri ; les suivants prennent les lits libres
+    let mut free: Vec<(Entity, usize)> = (0..SHELTER_BEDS).flat_map(|i| shelters.iter().map(move |(e, _)| (*e, i))).collect();
+    for (_, mut c, _) in &mut colonists {
+        let kept = c.bed.filter(|b| c.is_alive() && c.room.is_none() && free.contains(b));
+        if c.bed != kept {
+            c.bed = kept;
+        }
+        free.retain(|b| Some(*b) != kept);
+    }
+    for (_, mut c, _) in &mut colonists {
+        if c.bed.is_none() && c.room.is_none() && c.is_alive() && !free.is_empty() {
+            c.bed = Some(free.remove(0));
+        }
+    }
+
     for (ent, mut c, mut tr) in &mut colonists {
         if !c.is_alive() {
             if c.status != "Decede" {
                 c.status = "Decede";
                 c.resting = false;
                 deaths += 1;
-                // Le corps reste allongé sur le sable
-                tr.rotate_local_x(-std::f32::consts::FRAC_PI_2);
-                tr.translation.y += 0.25;
                 state.log(format!("{} est mort(e). Le moral de l'equipage s'effondre.", c.name));
             }
             continue;
@@ -715,7 +714,8 @@ fn update_colonists(
 
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
         let room = c.room.and_then(|r| rooms.iter().find(|(e, _)| *e == r)).map(|(_, p)| *p);
-        let bed = room.or_else(|| nearest_of(&shelters, tr.translation));
+        let own_bed = c.bed.and_then(|(s, _)| shelters.iter().find(|(e, _)| *e == s)).map(|(_, p)| *p);
+        let bed = room.or(own_bed).or_else(|| nearest_of(&shelter_spots, tr.translation));
         let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
         let recovery = if bed_far.is_some() { 0.0 } else if room.is_some() { 32.0 } else if bed.is_some() { 28.0 } else { 14.0 };
         if c.update_rest(hours, available, recovery, slot) {
@@ -1168,7 +1168,7 @@ fn move_toward(tr: &mut Transform, goal: Vec3, step: f32, phase: &mut f32) {
         let d = dir / dist;
         tr.translation += d * dist.min(step);
         *phase += step * 3.0;
-        tr.translation.y = height_at(tr.translation.x, tr.translation.z) + phase.sin().abs() * 0.06;
+        tr.translation.y = height_at(tr.translation.x, tr.translation.z);
         let look = tr.translation + d;
         let y = tr.translation.y;
         tr.look_at(Vec3::new(look.x, y, look.z), Vec3::Y);
@@ -1180,13 +1180,13 @@ fn colonist_combat(
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
-    mut colonists: Query<(&mut Colonist, &Transform)>,
+    mut colonists: Query<(&mut Colonist, &mut Transform)>,
     mut hostiles: Query<(Entity, &mut HostileCreature, &Transform), Without<Colonist>>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
 
-    for (mut c, ctr) in &mut colonists {
+    for (mut c, mut ctr) in &mut colonists {
         if !c.is_present() { continue; }
         c.fire_cd = (c.fire_cd - dt).max(0.0);
         if c.fire_cd > 0.0 { continue; }
@@ -1203,6 +1203,10 @@ fn colonist_combat(
             h.hp -= c.attack_damage() * state.research.damage_against(h.kind.species());
             c.practice(Skill::Combat, 2.0, &mut state);
             c.fire_cd = 1.05;
+            let aim = htr.translation.with_y(ctr.translation.y);
+            if aim.distance(ctr.translation) > 0.1 {
+                ctr.look_at(aim, Vec3::Y);
+            }
             vfx_ev.send(SpawnVfxEvent::Laser {
                 from: ctr.translation + Vec3::Y * 1.15,
                 to: htr.translation + Vec3::Y * 0.7,

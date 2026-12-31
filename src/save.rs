@@ -15,7 +15,7 @@ use crate::food::Field;
 use crate::map::MapCode;
 use crate::research::Species;
 use crate::session::{GameSession, NewGameSet};
-use crate::state::{ActiveDilemma, AppScreen, ColonyState, DILEMMAS};
+use crate::state::{height_at, ActiveDilemma, AppScreen, ColonyState, DILEMMAS};
 use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
 
 pub struct SavePlugin;
@@ -153,6 +153,9 @@ struct SavedColonist {
     goal: Option<[f32; 3]>,
     /// Numéro de sa chambre dans `buildings`.
     room: Option<usize>,
+    /// Son lit : abri dans `buildings` et numéro. Absent des premières sauvegardes.
+    #[serde(default)]
+    bed: Option<(usize, usize)>,
     travels: bool,
 }
 
@@ -222,6 +225,7 @@ impl Snapshot<'_, '_> {
                     turn: t.rotation.to_array(),
                     goal: if let ColonistOrder::MoveTo(p) = c.order { Some(p.to_array()) } else { None },
                     room: c.room.and_then(|r| sites.iter().position(|(b, ..)| *b == r)),
+                    bed: c.bed.and_then(|(s, i)| Some((sites.iter().position(|(b, ..)| *b == s)?, i))),
                     travels: travels(e),
                 })
                 .collect(),
@@ -290,6 +294,15 @@ struct SavedParts(Vec<(f32, bool)>);
 
 type Rebuilt = Or<(With<Building>, With<Colonist>, With<PeacefulAnimal>, With<HostileCreature>)>;
 
+/// Garde seulement le cap : les anciennes sauvegardes couchaient les morts en basculant le colon.
+fn upright(turn: Quat) -> Quat {
+    let up = turn * Vec3::Y;
+    if up.y > 0.5 {
+        return turn;
+    }
+    Transform::default().looking_to(up.with_y(0.0).try_normalize().unwrap_or(Vec3::NEG_Z), Vec3::Y).rotation
+}
+
 /// La carte vient d'être recréée : le contenu de départ laisse place à celui de la sauvegarde.
 #[allow(clippy::too_many_arguments)]
 fn restore_game(
@@ -333,14 +346,19 @@ fn restore_game(
         let mut c = saved.colonist;
         c.recall_identity();
         c.room = saved.room.and_then(|i| sites.get(i).copied());
+        c.bed = saved.bed.and_then(|(s, i)| Some((*sites.get(s)?, i)));
         if let Some(goal) = saved.goal {
             c.order = ColonistOrder::MoveTo(Vec3::from_array(goal));
         }
-        let pos = Vec3::from_array(saved.pos);
+        let mut pos = Vec3::from_array(saved.pos);
+        if !c.is_alive() {
+            pos.y = height_at(pos.x, pos.z);
+        }
         let face = c.face;
         let Some(profile) = profiles().into_iter().nth(face) else { continue };
-        let e = spawn_colonist(&mut commands, &mut meshes, &mut materials, &shared, profile, face, pos);
-        commands.entity(e).insert((c, Transform::from_translation(pos).with_rotation(Quat::from_array(saved.turn))));
+        let e = spawn_colonist(&mut commands, &mut meshes, &mut materials, profile, face, pos);
+        let turn = upright(Quat::from_array(saved.turn));
+        commands.entity(e).insert((c, Transform::from_translation(pos).with_rotation(turn)));
         if saved.travels {
             team.push(e);
         }
@@ -453,6 +471,14 @@ pub mod pairs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upright_keeps_the_heading_even_for_a_body_laid_down() {
+        let heading = Quat::from_rotation_y(1.2);
+        let laid = heading * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        assert!(upright(heading).angle_between(heading) < 0.001);
+        assert!(upright(laid).angle_between(heading) < 0.001);
+    }
 
     #[test]
     fn a_missing_broken_or_foreign_save_is_told_apart() {

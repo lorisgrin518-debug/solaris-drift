@@ -6,6 +6,7 @@ mod crew_panel;
 mod expedition;
 mod expedition_panel;
 mod fauna;
+mod figures;
 mod food;
 mod food_ui;
 mod hud;
@@ -39,6 +40,7 @@ use crew_panel::CrewPanelPlugin;
 use expedition::ExpeditionPlugin;
 use expedition_panel::ExpeditionPanelPlugin;
 use fauna::FaunaPlugin;
+use figures::FiguresPlugin;
 use hud::HudPlugin;
 use map::MapCode;
 use outcome::OutcomePlugin;
@@ -95,7 +97,7 @@ fn main() {
             HudPlugin,
             (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
-            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin),
+            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin),
         ))
         .run();
 }

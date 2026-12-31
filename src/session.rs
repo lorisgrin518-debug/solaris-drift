@@ -572,6 +572,31 @@ mod tests {
     }
 
     #[test]
+    fn everyone_has_their_own_bed_when_there_are_enough() {
+        use crate::state::BuildingType::Shelter;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let beds = |app: &mut App| -> Vec<(&'static str, Option<(Entity, usize)>)> {
+            let world = app.world_mut();
+            world.query::<&Colonist>().iter(world).map(|c| (c.name, c.bed)).collect()
+        };
+        run_hours(&mut app, 0.1);
+        let first = beds(&mut app);
+        assert_eq!(first.iter().filter(|(_, b)| b.is_some()).count(), 2, "un abri a deux lits");
+
+        app.world_mut().spawn((Building::built(Shelter), Transform::from_xyz(-10.0, 0.0, 9.0)));
+        run_hours(&mut app, 30.0);
+        let then = beds(&mut app);
+        let mut all: Vec<_> = then.iter().filter_map(|(_, b)| *b).collect();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 4, "un lit chacun");
+        for (name, bed) in first.iter().filter(|(_, b)| b.is_some()) {
+            assert!(then.contains(&(*name, *bed)), "{name} a change de lit");
+        }
+    }
+
+    #[test]
     fn a_desperate_colonist_breaks_things_then_recovers() {
         let mut app = headless_game();
         go_to(&mut app, AppScreen::Playing);

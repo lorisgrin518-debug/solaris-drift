@@ -1,4 +1,5 @@
 use bevy::core_pipeline::bloom::Bloom;
+use bevy::core_pipeline::smaa::Smaa;
 use bevy::input::mouse::MouseWheel;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
@@ -45,6 +46,8 @@ fn setup_camera(mut commands: Commands) {
         Camera { hdr: true, ..default() },
         Msaa::Off,
         ScreenSpaceAmbientOcclusion::default(),
+        // Lisse les contours, que l'occlusion ambiante interdit de traiter en MSAA
+        Smaa::default(),
         Bloom::NATURAL,
         ColorGrading {
             global: ColorGradingGlobal { post_saturation: 1.06, ..default() },

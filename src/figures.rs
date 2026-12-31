@@ -1,0 +1,520 @@
+//! Corps animés des colons : modèle, geste selon l'activité, outils et position de sommeil.
+
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::time::Duration;
+
+use bevy::animation::RepeatAnimation;
+use bevy::prelude::*;
+
+use crate::buildings::Building;
+use crate::colonists::{profiles, Colonist, ColonistOrder, SHELTER_BEDS};
+use crate::state::{height_at, BuildingType, ColonyState, WeaponKind};
+use crate::world::{NodeKind, ResourceNode, SharedMaterials};
+
+pub struct FiguresPlugin;
+
+impl Plugin for FiguresPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load_figures)
+            .add_systems(Update, (dress, equip, link_players, choose, go_to_bed, pose, play, show_props).chain());
+    }
+}
+
+/// Un modèle par colon, dans l'ordre de `profiles`.
+const FIGURES: usize = 8;
+
+/// Gestes, dans l'ordre du fichier `gestes.gltf`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gesture {
+    Idle,
+    Walk,
+    Run,
+    Kneel,
+    Handle,
+    Swing,
+    Aim,
+    Sit,
+    Fall,
+    Talk,
+    /// Pose droite, couchée sur le dos par `pose`.
+    Sleep,
+}
+
+const CLIPS: [(Gesture, &str); 11] = [
+    (Gesture::Idle, "Idle_Loop"),
+    (Gesture::Walk, "Walk_Loop"),
+    (Gesture::Run, "Jog_Fwd_Loop"),
+    (Gesture::Kneel, "Fixing_Kneeling"),
+    (Gesture::Handle, "Interact"),
+    (Gesture::Swing, "Sword_Attack"),
+    (Gesture::Aim, "Pistol_Idle_Loop"),
+    (Gesture::Sit, "Sitting_Idle_Loop"),
+    (Gesture::Fall, "Death01"),
+    (Gesture::Talk, "Idle_Talking_Loop"),
+    (Gesture::Sleep, "Sommeil"),
+];
+
+impl Gesture {
+    fn clip(self) -> usize {
+        CLIPS.iter().position(|(g, _)| *g == self).unwrap_or(0)
+    }
+}
+
+/// Vitesses naturelles de la marche et de la course, pour que les pieds ne glissent pas.
+const WALK_PACE: f32 = 1.5;
+const RUN_PACE: f32 = 3.6;
+
+#[derive(Resource)]
+struct FigureAssets {
+    scenes: Vec<Handle<Scene>>,
+    graph: Handle<AnimationGraph>,
+    nodes: Vec<AnimationNodeIndex>,
+}
+
+/// Chargés dès le menu, pour que l'équipage soit là quand la partie commence.
+fn load_figures(mut commands: Commands, assets: Res<AssetServer>, mut graphs: ResMut<Assets<AnimationGraph>>) {
+    let clips = (0..CLIPS.len()).map(|i| assets.load(GltfAssetLabel::Animation(i).from_asset("colons/gestes.gltf")));
+    let (graph, nodes) = AnimationGraph::from_clips(clips);
+    commands.insert_resource(FigureAssets {
+        scenes: (0..FIGURES)
+            .map(|i| assets.load(GltfAssetLabel::Scene(0).from_asset(format!("colons/colon_{i}.gltf"))))
+            .collect(),
+        graph: graphs.add(graph),
+        nodes,
+    });
+}
+
+/// Corps d'un colon, enfant de l'entité `Colonist`.
+#[derive(Component)]
+struct Figure {
+    owner: Entity,
+    gesture: Gesture,
+    pace: f32,
+    last: Vec3,
+    /// Bâtiment et place occupée pour dormir.
+    bed: Option<(Entity, usize)>,
+}
+
+#[derive(Component)]
+struct Animated {
+    figure: Entity,
+    playing: Option<Gesture>,
+}
+
+#[derive(Component)]
+struct Prop {
+    figure: Entity,
+    kind: PropKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PropKind {
+    Pack,
+    Pick,
+    Pistol,
+    Rifle,
+    Stool,
+}
+
+fn dress(
+    mut commands: Commands,
+    figures: Res<FigureAssets>,
+    shared: Res<SharedMaterials>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    fresh: Query<(Entity, &Colonist, &Transform), Added<Colonist>>,
+) {
+    for (owner, c, tr) in &fresh {
+        commands.entity(owner).with_children(|p| {
+            let mut body = p.spawn((
+                Figure { owner, gesture: Gesture::Idle, pace: 0.0, last: tr.translation, bed: None },
+                SceneRoot(figures.scenes[c.face % FIGURES].clone()),
+                standing(),
+            ));
+            let figure = body.id();
+            body.with_children(|p| {
+                p.spawn((
+                    Prop { figure, kind: PropKind::Stool },
+                    Mesh3d(meshes.add(Cylinder::new(0.20, 0.44))),
+                    MeshMaterial3d(shared.wood.clone()),
+                    Transform::from_xyz(0.0, 0.22, -0.08),
+                    Visibility::Hidden,
+                ));
+            });
+        });
+    }
+}
+
+/// Les modèles regardent vers +Z alors que le jeu avance vers -Z.
+fn standing() -> Transform {
+    Transform::from_rotation(Quat::from_rotation_y(PI))
+}
+
+/// Sur le dos, la tête vers l'avant : le colon arrive face à son abri.
+fn lying() -> Transform {
+    Transform::from_xyz(0.0, 0.14, 0.3).with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+}
+
+/// Accroche le sac au dos et les outils à la main droite dès que le squelette est chargé.
+fn equip(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    shared: Res<SharedMaterials>,
+    bones: Query<(Entity, &Name), Added<Name>>,
+    parents: Query<&Parent>,
+    figures: Query<&Figure>,
+    crew: Query<&Colonist>,
+) {
+    for (bone, name) in &bones {
+        let back = name.as_str() == "spine_03";
+        if !back && name.as_str() != "hand_r" {
+            continue;
+        }
+        let Some(figure) = parents.iter_ancestors(bone).find(|a| figures.contains(*a)) else { continue };
+        let Some(c) = figures.get(figure).ok().and_then(|f| crew.get(f.owner).ok()) else { continue };
+        if back {
+            let suit = profiles().get(c.face).map_or(Color::WHITE, |p| p.suit);
+            let roll = materials.add(StandardMaterial { base_color: suit, perceptual_roughness: 0.9, ..default() });
+            let mut part = |mesh: Mesh, mat: &Handle<StandardMaterial>, at: Transform| (Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat.clone()), at);
+            let pieces = [
+                part(Cuboid::new(0.25, 0.30, 0.11).into(), &shared.wood, Transform::default()),
+                part(Cuboid::new(0.17, 0.13, 0.05).into(), &shared.scrap, Transform::from_xyz(0.0, -0.05, -0.075)),
+                part(Cuboid::new(0.11, 0.025, 0.02).into(), &shared.crystal, Transform::from_xyz(0.0, -0.01, -0.10)),
+                part(
+                    Capsule3d::new(0.05, 0.22).into(),
+                    &roll,
+                    Transform::from_xyz(0.0, 0.19, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                ),
+            ];
+            // Penché pour suivre la courbe du dos
+            let worn = Transform::from_xyz(0.0, 0.03, -0.165).with_rotation(Quat::from_rotation_x(0.22));
+            commands.entity(bone).with_children(|p| {
+                p.spawn((Prop { figure, kind: PropKind::Pack }, worn, Visibility::Inherited)).with_children(|p| {
+                    for piece in pieces {
+                        p.spawn(piece);
+                    }
+                });
+            });
+            continue;
+        }
+        // Repère de la main : +Y vers les doigts, +Z vers le pouce, paume vers -X
+        let grip = Transform::from_xyz(-0.03, 0.085, 0.0);
+        let mut hold = |kind: PropKind, pieces: &[(Vec3, Vec3, &Handle<StandardMaterial>)]| {
+            commands.entity(bone).with_children(|p| {
+                p.spawn((Prop { figure, kind }, grip, Visibility::Hidden)).with_children(|p| {
+                    for (size, at, mat) in pieces {
+                        p.spawn((Mesh3d(meshes.add(Cuboid::from_size(*size))), MeshMaterial3d((*mat).clone()), Transform::from_translation(*at)));
+                    }
+                });
+            });
+        };
+        let v = Vec3::new;
+        hold(PropKind::Pick, &[
+            (v(0.035, 0.035, 0.80), v(0.0, 0.0, 0.28), &shared.wood),
+            (v(0.045, 0.46, 0.05), v(0.0, 0.0, 0.66), &shared.scrap),
+        ]);
+        hold(PropKind::Pistol, &[
+            (v(0.03, 0.045, 0.12), v(0.0, 0.0, 0.0), &shared.wood),
+            (v(0.04, 0.24, 0.05), v(0.0, 0.09, 0.075), &shared.scrap),
+        ]);
+        hold(PropKind::Rifle, &[
+            (v(0.03, 0.045, 0.12), v(0.0, 0.0, 0.0), &shared.wood),
+            (v(0.055, 0.66, 0.08), v(0.0, 0.14, 0.085), &shared.scrap),
+            (v(0.03, 0.34, 0.03), v(0.0, 0.26, 0.14), &shared.crystal),
+        ]);
+    }
+}
+
+fn link_players(
+    mut commands: Commands,
+    assets: Res<FigureAssets>,
+    fresh: Query<Entity, Added<AnimationPlayer>>,
+    parents: Query<&Parent>,
+    figures: Query<(), With<Figure>>,
+) {
+    for e in &fresh {
+        let Some(figure) = parents.iter_ancestors(e).find(|a| figures.contains(*a)) else { continue };
+        commands.entity(e).insert((
+            AnimationGraphHandle(assets.graph.clone()),
+            AnimationTransitions::new(),
+            Animated { figure, playing: None },
+        ));
+    }
+}
+
+/// Geste d'un colon selon son allure et ce qu'il fait ; `mining` : son filon est minéral.
+fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
+    if !c.is_alive() {
+        return Gesture::Fall;
+    }
+    // `progress` n'avance qu'à pied d'œuvre : être bousculé par un voisin n'interrompt pas le geste
+    let at_work = c.progress > 0.0 && !c.resting;
+    if pace > 2.5 && !at_work {
+        return Gesture::Run;
+    }
+    if pace > 0.3 && !at_work {
+        return Gesture::Walk;
+    }
+    if c.status.starts_with("Dort") {
+        return Gesture::Sleep;
+    }
+    // Le temps de recharge ne court que juste après un tir
+    if c.fire_cd > 0.0 {
+        return Gesture::Aim;
+    }
+    match c.status {
+        "Extrait" | "Attaque nid" | "Casse tout" => Gesture::Swing,
+        "Recolte (ordre)" if mining => Gesture::Swing,
+        "Recolte (ordre)" | "Cueille" | "Recolte le champ" | "Seme" | "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
+        "Chasse" | "Poste defensif" => Gesture::Aim,
+        "Etudie" | "Cuisine" | "Active monolithe" | "Devore tout" => Gesture::Handle,
+        "Se detend" | "S'isole" => Gesture::Sit,
+        "Rejoint le feu" => Gesture::Talk,
+        _ => Gesture::Idle,
+    }
+}
+
+fn choose(
+    time: Res<Time>,
+    state: Res<ColonyState>,
+    crew: Query<(&Colonist, &Transform)>,
+    nodes: Query<&ResourceNode>,
+    mut figures: Query<&mut Figure>,
+) {
+    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
+    if dt <= 0.0 {
+        return;
+    }
+    for mut f in &mut figures {
+        let Ok((c, tr)) = crew.get(f.owner) else { continue };
+        let pace = (tr.translation - f.last).with_y(0.0).length() / dt;
+        f.last = tr.translation;
+        // Lissée, pour ne pas changer de geste au moindre à-coup
+        f.pace += (pace.min(8.0) - f.pace) * (dt * 10.0).min(1.0);
+        let mining = match c.order {
+            ColonistOrder::Harvest(e) => nodes
+                .get(e)
+                .is_ok_and(|n| matches!(n.kind, NodeKind::Scrap | NodeKind::Stone | NodeKind::Crystal)),
+            _ => false,
+        };
+        f.gesture = gesture_for(c, f.pace, mining);
+    }
+}
+
+/// Position des pieds d'un dormeur par rapport au bâtiment ; la tête est toujours vers le fond (-Z).
+/// Dans l'abri : les deux lits, le plancher entre les lits, puis le sable devant l'entrée.
+fn sleeping_place(kind: BuildingType, slot: usize) -> Option<Vec3> {
+    let places: &[(f32, f32, f32)] = match kind {
+        BuildingType::Room => &[(-0.75, 0.82, 0.5)],
+        BuildingType::Shelter => &[
+            (-1.1, 0.77, 0.45),
+            (0.7, 0.77, 0.45),
+            (-0.2, 0.30, 1.0),
+            (-0.5, 0.14, 3.7),
+            (0.6, 0.14, 3.7),
+            (-1.6, 0.14, 3.7),
+            (1.7, 0.14, 3.7),
+        ],
+        _ => &[],
+    };
+    places.get(slot).map(|p| Vec3::from(*p))
+}
+
+/// Couche chacun dans son lit, ou par terre près de l'abri quand tous les lits sont pris.
+fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Building, &Transform)>, mut figures: Query<&mut Figure>) {
+    let mut taken: Vec<(Entity, usize)> = figures.iter().filter(|f| f.gesture == Gesture::Sleep).filter_map(|f| f.bed).collect();
+    for mut f in &mut figures {
+        if f.gesture != Gesture::Sleep {
+            if f.bed.is_some() {
+                f.bed = None;
+            }
+            continue;
+        }
+        let still_there = f.bed.is_some_and(|(e, _)| sites.contains(e));
+        let Ok((c, tr)) = crew.get(f.owner) else { continue };
+        let wanted = match c.status {
+            "Dort (chambre)" => BuildingType::Room,
+            "Dort (abri)" => BuildingType::Shelter,
+            _ => {
+                f.bed = None;
+                continue;
+            }
+        };
+        let own = match wanted {
+            BuildingType::Room => c.room.map(|r| (r, 0)),
+            _ => c.bed,
+        };
+        if own.is_some() {
+            if f.bed != own {
+                f.bed = own;
+            }
+            continue;
+        }
+        if still_there && f.bed.is_some_and(|(_, slot)| slot >= SHELTER_BEDS) {
+            continue;
+        }
+        let near = sites
+            .iter()
+            .filter(|(_, b, _)| b.kind == wanted)
+            .min_by(|a, b| a.2.translation.distance(tr.translation).total_cmp(&b.2.translation.distance(tr.translation)));
+        f.bed = near.and_then(|(site, b, _)| {
+            (SHELTER_BEDS..).map_while(|i| sleeping_place(b.kind, i).map(|_| (site, i))).find(|place| !taken.contains(place))
+        });
+        taken.extend(f.bed);
+    }
+}
+
+/// Couche ou relève le corps en douceur.
+fn pose(
+    time: Res<Time>,
+    crew: Query<&Transform, (With<Colonist>, Without<Figure>)>,
+    sites: Query<(&Building, &Transform), Without<Figure>>,
+    mut figures: Query<(&Figure, &mut Transform)>,
+) {
+    let k = (time.delta_secs() * 6.0).min(1.0);
+    for (f, mut tr) in &mut figures {
+        let in_bed = f.bed.and_then(|(site, slot)| {
+            let (b, at) = sites.get(site).ok()?;
+            let place = sleeping_place(b.kind, slot)?;
+            let mut feet = at.translation + place;
+            // Hors du plancher, on suit le relief
+            if place.z > 2.0 {
+                feet.y = height_at(feet.x, feet.z) + place.y;
+            }
+            let owner = crew.get(f.owner).ok()?;
+            let back = owner.rotation.inverse();
+            Some(Transform::from_translation(back * (feet - owner.translation)).with_rotation(back * lying().rotation))
+        });
+        let goal = match f.gesture {
+            Gesture::Sleep => in_bed.unwrap_or_else(lying),
+            _ => standing(),
+        };
+        if tr.translation.distance(goal.translation) > 0.001 || tr.rotation.angle_between(goal.rotation) > 0.001 {
+            tr.translation = tr.translation.lerp(goal.translation, k);
+            tr.rotation = tr.rotation.slerp(goal.rotation, k);
+        }
+    }
+}
+
+fn play(
+    state: Res<ColonyState>,
+    assets: Res<FigureAssets>,
+    figures: Query<&Figure>,
+    mut players: Query<(&mut Animated, &mut AnimationPlayer, &mut AnimationTransitions)>,
+) {
+    for (mut anim, mut player, mut fade) in &mut players {
+        let Ok(f) = figures.get(anim.figure) else { continue };
+        let node = assets.nodes[f.gesture.clip()];
+        if anim.playing != Some(f.gesture) {
+            // Un mort retrouvé dans une sauvegarde est déjà au sol
+            let already_down = anim.playing.is_none() && f.gesture == Gesture::Fall;
+            anim.playing = Some(f.gesture);
+            let active = fade.play(&mut player, node, Duration::from_millis(250));
+            if f.gesture == Gesture::Fall {
+                active.set_repeat(RepeatAnimation::Never);
+                if already_down {
+                    active.seek_to(FALL_SECS);
+                }
+            } else {
+                active.repeat();
+            }
+        }
+        if let Some(active) = player.animation_mut(node) {
+            let rate = match f.gesture {
+                Gesture::Walk => f.pace / WALK_PACE,
+                Gesture::Run => f.pace / RUN_PACE,
+                Gesture::Sleep => 0.4,
+                _ => 1.0,
+            };
+            active.set_speed(if state.paused { 0.0 } else { rate * state.speed });
+        }
+    }
+}
+
+/// Un peu moins que la durée de `Death01`, pour finir la chute normalement.
+const FALL_SECS: f32 = 2.35;
+
+fn show_props(figures: Query<&Figure>, crew: Query<&Colonist>, mut props: Query<(&Prop, &mut Visibility)>) {
+    for (prop, mut vis) in &mut props {
+        let Ok(f) = figures.get(prop.figure) else { continue };
+        let rifle = crew.get(f.owner).is_ok_and(|c| c.weapon == WeaponKind::PlasmaRifle);
+        let shown = match prop.kind {
+            PropKind::Pack => f.gesture != Gesture::Sleep,
+            PropKind::Pick => f.gesture == Gesture::Swing,
+            PropKind::Pistol => f.gesture == Gesture::Aim && !rifle,
+            PropKind::Rifle => f.gesture == Gesture::Aim && rifle,
+            PropKind::Stool => f.gesture == Gesture::Sit,
+        };
+        vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(file: &str) -> serde_json::Value {
+        let path = format!("{}/assets/colons/{file}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_slice(&std::fs::read(&path).expect(&path)).expect(&path)
+    }
+
+    fn names(doc: &serde_json::Value, key: &str) -> Vec<String> {
+        doc[key].as_array().unwrap().iter().filter_map(|n| n["name"].as_str().map(String::from)).collect()
+    }
+
+    #[test]
+    fn clips_match_the_animation_file() {
+        let expected: Vec<_> = CLIPS.iter().map(|(_, n)| n.to_string()).collect();
+        assert_eq!(names(&read("gestes.gltf"), "animations"), expected);
+    }
+
+    #[test]
+    fn every_colonist_has_a_complete_model() {
+        assert_eq!(profiles().len(), FIGURES);
+        for i in 0..FIGURES {
+            let doc = read(&format!("colon_{i}.gltf"));
+            let bones = names(&doc, "nodes");
+            assert!(["Head", "hand_r", "spine_03"].iter().all(|b| bones.iter().any(|n| n == b)), "colon {i}");
+            for list in ["images", "buffers"] {
+                for part in doc[list].as_array().unwrap() {
+                    let file = part["uri"].as_str().unwrap();
+                    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/colons").join(file).exists(), "{file}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_crew_finds_separate_places_to_sleep() {
+        let spots: Vec<Vec3> = (0..).map_while(|i| sleeping_place(BuildingType::Shelter, i)).collect();
+        assert!(spots.len() >= FIGURES - 1);
+        for (i, a) in spots.iter().enumerate() {
+            assert!(spots[..i].iter().all(|b| a.distance(*b) > 0.85), "place {i}");
+        }
+        assert!(sleeping_place(BuildingType::Room, 0).is_some() && sleeping_place(BuildingType::Room, 1).is_none());
+    }
+
+    #[test]
+    fn gesture_follows_the_activity() {
+        let mut c = Colonist::new("Test", "Test", Vec3::ZERO);
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Idle);
+        c.status = "Extrait";
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Swing);
+        assert_eq!(gesture_for(&c, 3.3, false), Gesture::Run);
+        assert_eq!(gesture_for(&c, 1.2, false), Gesture::Walk);
+        c.progress = 0.4;
+        assert_eq!(gesture_for(&c, 1.2, false), Gesture::Swing);
+        c.resting = true;
+        assert_eq!(gesture_for(&c, 1.2, false), Gesture::Walk);
+        c.resting = false;
+        c.status = "Recolte (ordre)";
+        assert_eq!(gesture_for(&c, 0.0, true), Gesture::Swing);
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Kneel);
+        c.fire_cd = 1.0;
+        assert_eq!(gesture_for(&c, 0.0, true), Gesture::Aim);
+        c.status = "Dort (abri)";
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Sleep);
+        c.health = 0.0;
+        assert_eq!(gesture_for(&c, 3.0, false), Gesture::Fall);
+    }
+}
