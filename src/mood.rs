@@ -20,6 +20,7 @@ pub enum Cause {
     Grief,
     Relief,
     Adventure,
+    GreenValley,
 }
 
 impl Cause {
@@ -42,6 +43,7 @@ impl Cause {
             Self::Grief => "Deuil",
             Self::Relief => "A vide son sac",
             Self::Adventure => "Retour d'expedition",
+            Self::GreenValley => "Vallee verdoyante",
         }
     }
 
@@ -61,6 +63,7 @@ impl Cause {
             Self::Grief => -20.0,
             Self::Relief => 30.0,
             Self::Adventure => 8.0,
+            Self::GreenValley => 7.0,
         }
     }
 
@@ -70,6 +73,7 @@ impl Cause {
             Self::Survivor | Self::Grief => 72.0,
             Self::Relief => 30.0,
             Self::Adventure => 40.0,
+            Self::GreenValley => 3.0,
             Self::OwnRoom | Self::BareGround | Self::Fun | Self::Fireside => 22.0,
             Self::LikedWork | Self::HatedWork | Self::Berries => 8.0,
             _ => 16.0,
@@ -89,6 +93,7 @@ impl Cause {
             Self::Grief => 7,
             Self::Relief => 8,
             Self::Adventure => 9,
+            Self::GreenValley => 10,
         }
     }
 }

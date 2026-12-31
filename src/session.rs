@@ -485,6 +485,10 @@ mod tests {
         }
         world.spawn((Building::built(BuildingType::Kitchen), Transform::from_xyz(9.0, 0.0, 9.0)));
         world.spawn((Building::built(BuildingType::Battery), Transform::from_xyz(12.0, 0.0, 9.0)));
+        // Sans nid, pas d'assaut de palier : on ne juge ici que les vivres
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
         for day in 1..=6 {
             run_hours(&mut app, 24.0);
             let world = app.world_mut();
@@ -564,6 +568,123 @@ mod tests {
         v
     }
 
+    /// Maintient la Vie à un niveau donné pendant quelques heures de jeu.
+    fn live_at(app: &mut App, life: f32, hours: usize) {
+        for _ in 0..hours * 4 {
+            app.world_mut().resource_mut::<ColonyState>().life = life;
+            run_hours(app, 0.25);
+        }
+    }
+
+    #[test]
+    fn each_stage_is_announced_then_attacked_only_once() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        live_at(&mut app, 24.0, 2);
+        assert!(app.world().resource::<ColonyState>().stage_raid.is_none());
+        live_at(&mut app, 26.0, 3);
+        assert!(app.world().resource::<ColonyState>().stage_raid.is_some());
+        assert_eq!(count::<HostileCreature>(&mut app), 0);
+        for _ in 0..8 {
+            live_at(&mut app, 26.0, 1);
+            if app.world().resource::<ColonyState>().stage_raid.is_none() {
+                break;
+            }
+        }
+        let attacks = |app: &App| app.world().resource::<ColonyState>().stage_raid.is_some();
+        assert!(!attacks(&app));
+        assert!(app.world().resource::<ColonyState>().logs.iter().any(|l| l.contains("ASSAUT DU REVEIL : 6")));
+        // Redescendre puis remonter ne rappelle pas l'assaut
+        live_at(&mut app, 20.0, 1);
+        live_at(&mut app, 26.0, 1);
+        assert!(!attacks(&app));
+        // Sans nid actif, le palier suivant est paisible
+        let world = app.world_mut();
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
+        live_at(&mut app, 51.0, 1);
+        assert!(!attacks(&app) && app.world().resource::<ColonyState>().life_stage == 2);
+    }
+
+    #[test]
+    fn picked_plants_come_back_where_they_grew_once_the_planet_wakes() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
+        let spots = |app: &mut App| -> Vec<[i32; 2]> {
+            let world = app.world_mut();
+            world.query::<(&ResourceNode, &Transform)>().iter(world).filter(|(n, _)| n.kind.is_plant()).map(|(_, t)| [(t.translation.x * 10.0) as i32, (t.translation.z * 10.0) as i32]).collect()
+        };
+        let all = spots(&mut app);
+        let world = app.world_mut();
+        for e in world.query::<(Entity, &ResourceNode)>().iter(world).filter(|(_, n)| n.kind.is_plant()).map(|(e, _)| e).collect::<Vec<_>>() {
+            world.entity_mut(e).despawn_recursive();
+        }
+        live_at(&mut app, 10.0, 20);
+        assert_eq!(spots(&mut app).len(), 0);
+        live_at(&mut app, 30.0, 20);
+        let back = spots(&mut app);
+        assert!((1..=3).contains(&back.len()), "{}", back.len());
+        assert!(back.iter().all(|p| all.contains(p)));
+        let world = app.world_mut();
+        assert!(world.query::<&ResourceNode>().iter(world).all(|n| !n.kind.is_plant() || !n.marked));
+    }
+
+    #[test]
+    fn at_half_life_herds_grow_and_fields_ripen_faster() {
+        use crate::buildings::spawn_building;
+        use crate::food::Field;
+        use crate::state::BuildingType;
+        use crate::world::SharedMaterials;
+        use bevy::ecs::system::RunSystemOnce;
+        let after = |life: f32| {
+            let mut app = headless_game();
+            go_to(&mut app, AppScreen::Playing);
+            let world = app.world_mut();
+            for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+                n.alive = false;
+            }
+            world
+                .run_system_once(|mut commands: Commands, shared: Res<SharedMaterials>| {
+                    spawn_building(&mut commands, &shared, BuildingType::Field, 12.0, 9.0, true);
+                })
+                .unwrap();
+            live_at(&mut app, life, 12);
+            let world = app.world_mut();
+            let mut sown: Field = serde_json::from_str(r#"{"crop":"Cactus","planted":"Cactus","growth":0.0}"#).unwrap();
+            std::mem::swap(&mut *world.query::<&mut Field>().single_mut(world), &mut sown);
+            live_at(&mut app, life, 6);
+            let world = app.world_mut();
+            let growth = serde_json::to_value(world.query::<&Field>().single(world)).unwrap()["growth"].as_f64().unwrap();
+            live_at(&mut app, life, 40);
+            (count::<PeacefulAnimal>(&mut app), growth)
+        };
+        let (dry, green) = (after(40.0), after(60.0));
+        assert_eq!((dry.0, green.0), (4, 7));
+        assert!((green.1 / dry.1 - 1.3).abs() < 0.15, "{dry:?} {green:?}");
+    }
+
+    #[test]
+    fn a_green_valley_is_cooler_and_cheers_the_crew() {
+        use crate::mood::Cause;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let noon = |app: &mut App, life: f32| {
+            let mut s = app.world_mut().resource_mut::<ColonyState>();
+            (s.hour, s.life, s.weather, s.weather_timer) = (12.0, life, crate::state::Weather::Clear, 500.0);
+            run_hours(app, 1.5);
+            let world = app.world_mut();
+            let happy = world.query::<&Colonist>().iter(world).all(|c| c.mood.causes().any(|c| c == Cause::GreenValley));
+            (world.resource::<ColonyState>().temp_c > 35.0, happy)
+        };
+        assert_eq!(noon(&mut app, 60.0), (true, false));
+        assert_eq!(noon(&mut app, 80.0), (false, true));
+    }
+
     #[test]
     fn the_desert_turns_green_and_a_new_game_brings_the_sand_back() {
         use crate::awakening::{Ground, Sprout};
@@ -618,7 +739,7 @@ mod tests {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
         // Et d'avant le Réveil
-        for key in ["life", "life_rate", "life_stage"] {
+        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();

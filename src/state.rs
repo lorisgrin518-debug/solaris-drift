@@ -240,6 +240,11 @@ pub struct ColonyState {
     pub life_rate: f32,
     #[serde(default)]
     pub life_stage: usize,
+    /// Assaut de palier annoncé : heures restantes et nombre de créatures.
+    #[serde(default)]
+    pub stage_raid: Option<(f32, usize)>,
+    #[serde(default)]
+    pub regrow_timer: f32,
     pub alert: bool,
     pub scrap: f32,
     pub stone: f32,
@@ -286,6 +291,8 @@ impl Default for ColonyState {
             life: 0.0,
             life_rate: 0.0,
             life_stage: 0,
+            stage_raid: None,
+            regrow_timer: 0.0,
             alert: false,
             scrap: 55.0,
             stone: 35.0,

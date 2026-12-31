@@ -412,42 +412,43 @@ fn spawn_scenery(
 }
 
 /// Contenu interactif de la carte, recréé à chaque nouvelle partie.
+/// Pose le gisement ou la plante numéro `index` de la carte, toujours sous la même forme.
+pub fn spawn_node(commands: &mut Commands, models: &BuildingModels, layout: &MapLayout, index: usize, marked: bool) {
+    let deposit = &layout.deposits[index];
+    let kind = deposit.kind;
+    let turn = Quat::from_rotation_y((index + 1) as f32 * 1.9);
+    // Trois formes par ressource
+    let name = match kind {
+        NodeKind::Scrap => "ferraille",
+        NodeKind::Stone => "rocher",
+        NodeKind::Crystal => "cristal",
+        NodeKind::Cactus => "cactus",
+        NodeKind::Gourd => "courge",
+        NodeKind::Aloe => "aloes",
+        NodeKind::Lily => "lys",
+        NodeKind::Ember => "braise",
+    };
+    commands
+        .spawn((
+            ResourceNode { kind, amount: kind.amount(), marked },
+            Transform::from_translation(ground_pos(deposit.pos.x, deposit.pos.y, 0.0)),
+            Visibility::default(),
+        ))
+        .with_children(|p| {
+            for (mesh, mat, pos) in models.decor(&format!("{name}{}", (index + 1) % 3 + 1)) {
+                p.spawn((mesh, mat, Transform::from_translation(turn * pos).with_rotation(turn)));
+            }
+        });
+}
+
 fn spawn_world_objects(
     mut commands: Commands,
     shared: Res<SharedMaterials>,
     layout: Res<MapLayout>,
 ) {
     // 5. Ressources dispersées et plantes
-    let mut variant: u64 = 0;
-    let mut spawn_node = |kind: NodeKind, x: f32, z: f32, marked: bool| {
-        variant += 1;
-        let turn = Quat::from_rotation_y(variant as f32 * 1.9);
-        // Trois formes par ressource
-        let name = match kind {
-            NodeKind::Scrap => "ferraille",
-            NodeKind::Stone => "rocher",
-            NodeKind::Crystal => "cristal",
-            NodeKind::Cactus => "cactus",
-            NodeKind::Gourd => "courge",
-            NodeKind::Aloe => "aloes",
-            NodeKind::Lily => "lys",
-            NodeKind::Ember => "braise",
-        };
-        commands
-            .spawn((
-                ResourceNode { kind, amount: kind.amount(), marked },
-                Transform::from_translation(ground_pos(x, z, 0.0)),
-                Visibility::default(),
-            ))
-            .with_children(|p| {
-                for (mesh, mat, pos) in shared.models.decor(&format!("{name}{}", variant % 3 + 1)) {
-                    p.spawn((mesh, mat, Transform::from_translation(turn * pos).with_rotation(turn)));
-                }
-            });
-    };
-
-    for d in &layout.deposits {
-        spawn_node(d.kind, d.pos.x, d.pos.y, d.marked);
+    for i in 0..layout.deposits.len() {
+        spawn_node(&mut commands, &shared.models, &layout, i, layout.deposits[i].marked);
     }
 
     // 6. 3 Nids cristallins réels

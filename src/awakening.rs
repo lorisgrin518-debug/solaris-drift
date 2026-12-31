@@ -6,27 +6,61 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::buildings::{BuildStatus, Building};
+use crate::colonists::Colonist;
 use crate::food::Field;
 use crate::map::MapLayout;
 use crate::models::BuildingModels;
-use crate::state::{ground_pos, AppScreen, BuildingType, ColonyState, MAP_HALF};
-use crate::world::{AlienNest, GroundDeco, Scenery};
+use crate::mood::Cause;
+use crate::state::{ground_pos, AppScreen, BuildingType, ColonyState, TriggerRaidEvent, MAP_HALF};
+use crate::world::{spawn_node, AlienNest, GroundDeco, ResourceNode, Scenery, SharedMaterials};
 
 pub struct AwakeningPlugin;
 
 impl Plugin for AwakeningPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (gain_life.run_if(in_state(AppScreen::Playing)), show_life).chain());
+        let playing = (gain_life, stage_raid, regrow_plants, cheer_crew).chain().run_if(in_state(AppScreen::Playing));
+        app.add_systems(Update, (playing, show_life).chain());
     }
 }
 
-/// Paliers du Réveil, annoncés au joueur.
-const STAGES: [(f32, &str); 4] = [
-    (25.0, "Khepri s'eveille : l'herbe verdit autour du camp."),
-    (50.0, "Khepri respire : fleurs et jeunes palmiers apparaissent."),
-    (75.0, "Khepri refleurit : le sable devient terre."),
-    (100.0, "Khepri est vivante : la vallee est verte."),
+/// Palier du Réveil : Vie à atteindre, annonce, bonus et taille de l'assaut qu'il provoque.
+struct Stage {
+    life: f32,
+    news: &'static str,
+    bonus: &'static str,
+    raid: usize,
+}
+
+const STAGES: [Stage; 4] = [
+    Stage { life: 25.0, news: "Khepri s'eveille : les plantes sauvages repoussent.", bonus: "A 25% : les plantes repoussent", raid: 6 },
+    Stage { life: 50.0, news: "Khepri respire : champs plus rapides, troupeaux plus grands.", bonus: "A 50% : champs et troupeaux", raid: 9 },
+    Stage { life: 75.0, news: "Khepri refleurit : moins de chaleur, meilleur moral.", bonus: "A 75% : fraicheur et moral", raid: 12 },
+    Stage { life: 100.0, news: "Khepri est vivante : la vallee est verte.", bonus: "A 100% : la vallee verte", raid: 16 },
 ];
+/// Heures laissées au joueur pour se préparer à un assaut de palier.
+const RAID_WARNING_HOURS: f32 = 4.0;
+/// Heures entre deux repousses de plantes sauvages.
+const REGROW_HOURS: f32 = 6.0;
+
+/// Les champs poussent plus vite dès 50 % de Vie.
+pub fn field_bonus(life: f32) -> f32 {
+    if life >= STAGES[1].life { 1.3 } else { 1.0 }
+}
+
+/// Animaux supplémentaires dès 50 % de Vie.
+pub fn herd_bonus(life: f32) -> usize {
+    if life >= STAGES[1].life { 3 } else { 0 }
+}
+
+/// Degrés perdus en pleine journée à partir de 75 % de Vie : par ciel dégagé, on ne souffre plus de la chaleur.
+pub fn cooling(life: f32) -> f32 {
+    if life >= STAGES[2].life { 9.0 } else { 0.0 }
+}
+
+/// Ce que le prochain palier apportera.
+pub fn next_bonus(life: f32) -> &'static str {
+    STAGES.iter().find(|s| life < s.life).map_or("La vallee est verte", |s| s.bonus)
+}
 /// Vie perdue par unité de plante sauvage arrachée.
 pub const WILD_PLANT_COST: f32 = 0.012;
 /// Le sol reste mort autour d'un nid actif.
@@ -57,9 +91,75 @@ fn gain_life(time: Res<Time>, mut state: ResMut<ColonyState>, buildings: Query<(
     let rate = life_rate(condensers, crops, state.monoliths_active, nests.iter().filter(|n| n.alive).count());
     state.life_rate = rate;
     state.life = (state.life + rate * time.delta_secs() * state.speed / 10.0).clamp(0.0, 100.0);
-    if let Some((_, news)) = STAGES.get(state.life_stage).filter(|(at, _)| state.life >= *at) {
+    if let Some(stage) = STAGES.get(state.life_stage).filter(|s| state.life >= s.life) {
         state.life_stage += 1;
-        state.log(*news);
+        state.log(stage.news);
+        // Chaque palier n'est attaqué qu'une fois, même si la Vie redescend ; sans nid, personne ne vient
+        if nests.iter().any(|n| n.alive) {
+            state.stage_raid = Some((RAID_WARNING_HOURS, stage.raid));
+            state.log(format!("Les nids s'agitent : gros assaut dans {RAID_WARNING_HOURS:.0}h !"));
+        }
+    }
+}
+
+/// Déclenche l'assaut de palier annoncé, s'il reste un nid pour l'envoyer.
+fn stage_raid(time: Res<Time>, mut state: ResMut<ColonyState>, nests: Query<&AlienNest>, mut raids: EventWriter<TriggerRaidEvent>) {
+    let Some((hours, size)) = state.stage_raid.filter(|_| !state.paused) else { return };
+    if nests.iter().all(|n| !n.alive) {
+        state.stage_raid = None;
+        state.log("Plus un nid actif : l'assaut n'aura pas lieu.");
+        return;
+    }
+    let left = hours - time.delta_secs() * state.speed / 10.0;
+    state.stage_raid = (left > 0.0).then_some((left, size));
+    if left <= 0.0 {
+        raids.send(TriggerRaidEvent { size, label: "ASSAUT DU REVEIL".into() });
+    }
+}
+
+/// Dès 25 % de Vie, les plantes cueillies repoussent une à une là où elles vivaient.
+fn regrow_plants(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut state: ResMut<ColonyState>,
+    shared: Res<SharedMaterials>,
+    layout: Res<MapLayout>,
+    nodes: Query<&Transform, With<ResourceNode>>,
+    sites: Query<&Transform, With<Building>>,
+) {
+    if state.paused || state.life < STAGES[0].life {
+        return;
+    }
+    state.regrow_timer += time.delta_secs() * state.speed / 10.0;
+    if state.regrow_timer < REGROW_HOURS {
+        return;
+    }
+    state.regrow_timer = 0.0;
+    let near = |t: &Transform, at: Vec2, d: f32| t.translation.xz().distance(at) < d;
+    let bare: Vec<usize> = layout
+        .deposits
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.kind.is_plant() && !nodes.iter().any(|t| near(t, d.pos, 0.1)) && !sites.iter().any(|t| near(t, d.pos, 3.2)))
+        .map(|(i, _)| i)
+        .collect();
+    if !bare.is_empty() {
+        // Non marquée : c'est au joueur de décider de la cueillir à nouveau
+        spawn_node(&mut commands, &shared.models, &layout, bare[rand::thread_rng().gen_range(0..bare.len())], false);
+    }
+}
+
+/// Dès 75 % de Vie, la verdure réjouit tout l'équipage.
+fn cheer_crew(time: Res<Time>, state: Res<ColonyState>, mut wait: Local<f32>, mut crew: Query<&mut Colonist>) {
+    if state.paused || state.life < STAGES[2].life {
+        return;
+    }
+    *wait -= time.delta_secs() * state.speed / 10.0;
+    if *wait <= 0.0 {
+        *wait = 1.0;
+        for mut c in &mut crew {
+            c.mood.remember(Cause::GreenValley);
+        }
     }
 }
 

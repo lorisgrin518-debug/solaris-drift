@@ -2,6 +2,7 @@
 //! alertes à droite, fiche de sélection à gauche et étiquettes au-dessus des colons.
 use bevy::prelude::*;
 
+use crate::awakening::next_bonus;
 use crate::buildings::{BuildStatus, Building};
 use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
@@ -66,6 +67,7 @@ enum HudText {
     Power,
     Resonance,
     Life,
+    Stage,
     Objective,
     Hint,
     Resource(Icon),
@@ -247,6 +249,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                     row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|lines| {
                         lines.spawn((HudText::Resonance, text("", 12.5, CYAN)));
                         lines.spawn((HudText::Life, text("", 12.5, LIFE)));
+                        lines.spawn((HudText::Stage, text("", 11.0, TEXT_MUTED)));
                     });
                     row.spawn((
                         Button,
@@ -675,6 +678,10 @@ fn update_hud_text(
                 let c = if state.life_rate < 0.0 { TEXT_GOLD } else { LIFE };
                 (format!("Vie {:.0}%   {:+.1} par jour", state.life.floor(), state.life_rate * 24.0), c)
             }
+            HudText::Stage => match state.stage_raid {
+                Some((hours, _)) => (format!("ASSAUT DES NIDS dans {:.0}h", hours.ceil()), Color::srgb(0.98, 0.42, 0.28)),
+                None => (next_bonus(state.life).into(), TEXT_MUTED),
+            },
             HudText::Objective => (state.current_objective(), TEXT_GOLD),
             HudText::Hint => {
                 let hint = if let Some(k) = hovered {

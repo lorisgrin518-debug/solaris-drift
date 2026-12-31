@@ -12,6 +12,8 @@ use crate::state::{
 };
 use crate::world::AlienNest;
 
+use crate::awakening::herd_bonus;
+
 pub struct FaunaPlugin;
 
 impl Plugin for FaunaPlugin {
@@ -99,7 +101,7 @@ fn age_carcasses(mut commands: Commands, time: Res<Time>, state: Res<ColonyState
     }
 }
 
-/// Nombre d'animaux, sauvages ou apprivoisés, que le désert maintient autour du camp.
+/// Nombre d'animaux, sauvages ou apprivoisés, que le désert maintient autour du camp (plus quand Khepri se réveille).
 const HERD_SIZE: usize = 4;
 /// Heures avant qu'un nouvel animal ne remplace un disparu.
 const HERD_RETURN_HOURS: f32 = 30.0;
@@ -172,11 +174,12 @@ fn renew_herds(
     mut state: ResMut<ColonyState>,
     animals: Query<(), With<PeacefulAnimal>>,
 ) {
-    if state.paused || animals.iter().count() >= HERD_SIZE {
+    if state.paused || animals.iter().count() >= HERD_SIZE + herd_bonus(state.life) {
         return;
     }
     state.herd_timer += time.delta_secs() * state.speed / 10.0;
-    if state.herd_timer < HERD_RETURN_HOURS {
+    let wait = if herd_bonus(state.life) > 0 { HERD_RETURN_HOURS / 2.0 } else { HERD_RETURN_HOURS };
+    if state.herd_timer < wait {
         return;
     }
     state.herd_timer = 0.0;

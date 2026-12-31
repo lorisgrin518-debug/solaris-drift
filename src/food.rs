@@ -1,6 +1,7 @@
 //! Vivres : champs à semer et à récolter, plats de la cuisine et gibier.
 use bevy::prelude::*;
 
+use crate::awakening::field_bonus;
 use crate::buildings::{BuildStatus, Building};
 use crate::research::{Research, Species};
 use crate::state::{AppScreen, ColonyState};
@@ -154,7 +155,7 @@ fn grow_fields(time: Res<Time>, state: Res<ColonyState>, mut fields: Query<(&mut
         if b.status == BuildStatus::Ruined {
             (field.planted, field.growth) = (None, 0.0);
         } else {
-            field.grow(hours * b.efficiency() * state.research.farm());
+            field.grow(hours * b.efficiency() * state.research.farm() * field_bonus(state.life));
         }
     }
 }
