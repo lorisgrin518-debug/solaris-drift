@@ -481,8 +481,9 @@ def leisure():
         g=lambda t:(x0+(x1-x0)*t,y0+(y1-y0)*t-.34*math.sin(t*math.pi),z0+(z1-z0)*t); b.tube([g(t/6) for t in range(7)],.008,'acier',GUN,seg=4)
         for k in range(1,6): p=g(k/6); b.cyl(.022,.04,at(p[0],p[1]-.02,p[2]),'acier',GUN,seg=6,bevel=0); b.ball((.042,.055,.042),at(p[0],p[1]-.085,p[2]),'lueur',(1,1,1),sub=1)
     return b
-out=sys.argv[-1]; name=sys.argv[-2]; R.seed(name)
-fn=dict(Depot=depot,Shelter=shelter,Solar=solar,Condenser=condenser,Campfire=campfire,
+MODELES=dict(Depot=depot,Shelter=shelter,Solar=solar,Condenser=condenser,Campfire=campfire,
     Battery=battery,Pylon=pylon,Collector=collector,Wall=wall,Turret=turret,Absorber=absorber,Farm=farm,Field=field,Kitchen=kitchen,
-    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure)[name]
-info=fn().export(f'{out}/{name.lower()}.glb'); json.dump(info,open(f'{out}/{name}.json','w'))
+    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure)
+def fabrique(modeles):
+    out=sys.argv[-1]; name=sys.argv[-2]; R.seed(name); info=modeles[name]().export(f'{out}/{name.lower()}.glb'); json.dump(info,open(f'{out}/{name}.json','w'))
+if __name__=='__main__': fabrique(MODELES)

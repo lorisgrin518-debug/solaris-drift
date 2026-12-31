@@ -1,4 +1,4 @@
-//! Modèles de bâtiments fabriqués dans Blender : une liste de pièces par bâtiment, chacune cassable et réparable.
+//! Modèles fabriqués dans Blender : une liste de pièces par bâtiment, chacune cassable et réparable, et les décors.
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 
@@ -36,6 +36,22 @@ const LISTS: [(BuildingType, &str, &str); 20] = [
     (BuildingType::Table, "table", include_str!("../assets/batiments/Table.json")),
     (BuildingType::Leisure, "leisure", include_str!("../assets/batiments/Leisure.json")),
 ];
+const DECOR: [(&str, &str); 14] = [
+    ("epave", include_str!("../assets/decor/Epave.json")),
+    ("mesa1", include_str!("../assets/decor/Mesa1.json")),
+    ("mesa2", include_str!("../assets/decor/Mesa2.json")),
+    ("rocher1", include_str!("../assets/decor/Rocher1.json")),
+    ("rocher2", include_str!("../assets/decor/Rocher2.json")),
+    ("rocher3", include_str!("../assets/decor/Rocher3.json")),
+    ("cailloux1", include_str!("../assets/decor/Cailloux1.json")),
+    ("cailloux2", include_str!("../assets/decor/Cailloux2.json")),
+    ("cactus1", include_str!("../assets/decor/Cactus1.json")),
+    ("cactus2", include_str!("../assets/decor/Cactus2.json")),
+    ("cactus3", include_str!("../assets/decor/Cactus3.json")),
+    ("ferraille1", include_str!("../assets/decor/Ferraille1.json")),
+    ("ferraille2", include_str!("../assets/decor/Ferraille2.json")),
+    ("ferraille3", include_str!("../assets/decor/Ferraille3.json")),
+];
 const TEXTURES: [&str; 6] = ["bois", "tole", "acier", "toile", "pierre", "cellules"];
 
 #[derive(serde::Deserialize)]
@@ -71,7 +87,10 @@ pub enum Motion {
     Flame,
 }
 
-pub struct BuildingModels(Vec<(BuildingType, Vec<Piece>)>);
+pub struct BuildingModels {
+    buildings: Vec<(BuildingType, Vec<Piece>)>,
+    decor: Vec<(&'static str, Vec<Piece>)>,
+}
 
 /// Textures dont les versions réduites restent à calculer.
 #[derive(Resource)]
@@ -79,7 +98,13 @@ pub struct RawTextures(Vec<Handle<Image>>);
 
 impl BuildingModels {
     pub fn pieces(&self, kind: BuildingType) -> &[Piece] {
-        self.0.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, p)| p.as_slice())
+        self.buildings.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, p)| p.as_slice())
+    }
+
+    /// Maillages d'un décor, tous posés à la même origine que leur pièce.
+    pub fn decor(&self, name: &str) -> impl Iterator<Item = (Mesh3d, MeshMaterial3d<StandardMaterial>, Vec3)> + '_ {
+        let pieces = &self.decor.iter().find(|(n, _)| *n == name).expect("decor inconnu").1;
+        pieces.iter().flat_map(|p| p.looks.iter().map(|(mesh, mat)| (Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), p.pos)))
     }
 
     pub fn load(
@@ -138,33 +163,31 @@ impl BuildingModels {
             "feu" => flame.clone(),
             _ => textured.iter().find(|(n, _)| *n == name).expect("matiere inconnue").1.clone(),
         };
-        let sets = LISTS
-            .iter()
-            .map(|(kind, file, list)| {
-                let entries: Vec<Entry> = serde_json::from_str(list).expect("liste de pieces illisible");
-                let pieces = entries
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| Piece {
-                        pos: Vec3::from_array(e.pos),
-                        core: e.core,
-                        motion: match e.motion.as_str() {
-                            "tourne" => Some(Motion::Spin),
-                            "meule" => Some(Motion::Grind),
-                            "anneau" => Some(Motion::Orbit),
-                            "balaie" => Some(Motion::Sweep),
-                            "vise" => Some(Motion::Aim),
-                            "flamme" => Some(Motion::Flame),
-                            "" => None,
-                            other => panic!("mouvement inconnu : {other}"),
-                        },
-                        looks: e.mats.iter().enumerate().map(|(j, m)| (assets.load(format!("batiments/{file}.glb#Mesh{i}/Primitive{j}")), material(m))).collect(),
-                    })
-                    .collect();
-                (*kind, pieces)
-            })
-            .collect();
-        (Self(sets), RawTextures(raw))
+        let read = |folder: &str, file: &str, list: &str| -> Vec<Piece> {
+            let entries: Vec<Entry> = serde_json::from_str(list).expect("liste de pieces illisible");
+            entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Piece {
+                    pos: Vec3::from_array(e.pos),
+                    core: e.core,
+                    motion: match e.motion.as_str() {
+                        "tourne" => Some(Motion::Spin),
+                        "meule" => Some(Motion::Grind),
+                        "anneau" => Some(Motion::Orbit),
+                        "balaie" => Some(Motion::Sweep),
+                        "vise" => Some(Motion::Aim),
+                        "flamme" => Some(Motion::Flame),
+                        "" => None,
+                        other => panic!("mouvement inconnu : {other}"),
+                    },
+                    looks: e.mats.iter().enumerate().map(|(j, m)| (assets.load(format!("{folder}/{file}.glb#Mesh{i}/Primitive{j}")), material(m))).collect(),
+                })
+                .collect()
+        };
+        let buildings = LISTS.iter().map(|(kind, file, list)| (*kind, read("batiments", file, list))).collect();
+        let decor = DECOR.iter().map(|(file, list)| (*file, read("decor", file, list))).collect();
+        (Self { buildings, decor }, RawTextures(raw))
     }
 }
 
@@ -255,10 +278,11 @@ mod tests {
 
     #[test]
     fn every_building_piece_exists_in_its_model() {
-        let root = format!("{}/assets/batiments", env!("CARGO_MANIFEST_DIR"));
-        for (kind, file, list) in LISTS {
+        let root = format!("{}/assets", env!("CARGO_MANIFEST_DIR"));
+        let decor = DECOR.iter().map(|(file, list)| (format!("decor/{file}"), *list));
+        for (kind, list) in LISTS.iter().map(|(_, file, list)| (format!("batiments/{file}"), *list)).chain(decor) {
             let entries: Vec<Entry> = serde_json::from_str(list).unwrap();
-            let bytes = std::fs::read(format!("{root}/{file}.glb")).unwrap();
+            let bytes = std::fs::read(format!("{root}/{kind}.glb")).unwrap();
             let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
             let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + len]).unwrap();
             let meshes = doc["meshes"].as_array().unwrap();
@@ -271,8 +295,8 @@ mod tests {
             assert!(entries[0].core && entries[1..].iter().all(|e| !e.core), "{kind:?}");
         }
         for name in TEXTURES {
-            assert!(std::path::Path::new(&format!("{root}/textures/{name}.png")).exists());
-            assert!(std::path::Path::new(&format!("{root}/textures/{name}_relief.png")).exists());
+            assert!(std::path::Path::new(&format!("{root}/batiments/textures/{name}.png")).exists());
+            assert!(std::path::Path::new(&format!("{root}/batiments/textures/{name}_relief.png")).exists());
         }
     }
 }

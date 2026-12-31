@@ -25,7 +25,7 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour choisir les plats à garder en stock (cuisinés par un colon), fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie (la Cuisine et l'Atelier doivent être construits et alimentés).
 - **Combat & Bestiaire 3D** : tirs laser/plasma et étincelles visibles, 3 nids cristallins pilotés par la **Résonance**, 6 espèces hostiles multi-pièces et troupeaux pacifiques **apprivoisables** (Dromacristaux, Fennecs solaires, Carapaces-prismes).
 - **Événements dynamiques & Dilemmes** : pluie de météorites, capsule orbitale, surcharge solaire et migrations avec choix aux conséquences réelles.
-- **Bâtiments modélisés dans Blender** : les 20 bâtiments sont faits de pièces texturées, cassables et réparables une à une ; l'éolienne, la meule, l'antenne et les anneaux tournent, et la tourelle suit sa cible du canon. Les scripts qui les fabriquent sont dans `outils/batiments/`.
+- **Bâtiments modélisés dans Blender** : les 20 bâtiments sont faits de pièces texturées, cassables et réparables une à une ; l'éolienne, la meule, l'antenne et les anneaux tournent, et la tourelle suit sa cible du canon. L'épave, les mesas, les rochers, les cactus et la ferraille viennent du même atelier. Les scripts qui les fabriquent sont dans `outils/batiments/`.
 - **Rendu natif** : shaders WGSL personnalisés (eau d'oasis avec caustiques/Fresnel, ciel désertique avec disque solaire), brouillard volumétrique, SSAO, Bloom HDR et normal map de dunes.
 
 ## Installer / Mettre à jour et lancer (Windows / macOS / Linux)

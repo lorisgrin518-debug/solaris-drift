@@ -118,6 +118,17 @@ class Building:
         rim=[((i,0),(i+1,0)) for i in range(nu)]+[((i+1,nv),(i,nv)) for i in range(nu)]+([] if wrap else [((nu,j),(nu,j+1)) for j in range(nv)]+[((0,j+1),(0,j)) for j in range(nv)])
         for a,b in rim: face([L[1][a[0]][a[1]],L[1][b[0]][b[1]],L[0][b[0]][b[1]],L[0][a[0]][a[1]]],[(a[0],a[1]+.05),(b[0],b[1]+.05),b,a])
         bm.normal_update(); s.add(bm,m,mat,tint,uv='cloth',angle=70,**k)
+    def skin(s,fn,nu,nv,mat,tint,m=M.Identity(4),size=(1,1),cap=True,angle=60,**k):
+        """Volume plein : peau d'une seule epaisseur enroulee autour d'un axe, fn(u,v) avec u qui tourne vu de dessus dans le sens horaire."""
+        bm=bmesh.new(); lay=bm.loops.layers.uv.new(); g=[[bm.verts.new(fn(i/nu,j/nv)) for j in range(nv+1)] for i in range(nu)]
+        for i in range(nu):
+            for j in range(nv):
+                q=((i,j),(i+1,j),(i+1,j+1),(i,j+1)); f=bm.faces.new([g[a%nu][b] for a,b in q])
+                for l,(a,b) in zip(f.loops,q): l[lay].uv=(b/nv*size[1],a/nu*size[0])
+        if cap:
+            f=bm.faces.new([g[i][nv] for i in range(nu)])
+            for l in f.loops: l[lay].uv=(l.vert.co.x,l.vert.co.z)
+        bm.normal_update(); s.add(bm,m,mat,tint,uv='cloth',angle=angle,**k)
     def rivets(s,pts,r,mat,tint):
         for p in pts: s.ball((r,r,r),at(*p),mat,tint,sub=1,jit=.02)
     # --- export ---
