@@ -20,6 +20,8 @@ pub enum Cause {
     Grief,
     Relief,
     Adventure,
+    /// N'apparaît plus, mais des parties sauvegardées peuvent la contenir.
+    #[allow(dead_code)]
     GreenValley,
 }
 

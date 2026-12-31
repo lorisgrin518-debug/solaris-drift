@@ -119,7 +119,7 @@ mod tests {
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
             .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin))
-            .add_plugins(crate::awakening::AwakeningPlugin);
+            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin));
         app.update();
         app
     }
@@ -577,38 +577,46 @@ mod tests {
     }
 
     #[test]
-    fn each_stage_is_announced_then_attacked_only_once() {
+    fn an_attack_is_announced_then_comes_and_the_next_one_waits() {
         let mut app = headless_game();
         go_to(&mut app, AppScreen::Playing);
-        live_at(&mut app, 24.0, 2);
-        assert!(app.world().resource::<ColonyState>().stage_raid.is_none());
-        live_at(&mut app, 26.0, 3);
-        assert!(app.world().resource::<ColonyState>().stage_raid.is_some());
-        assert_eq!(count::<HostileCreature>(&mut app), 0);
-        for _ in 0..8 {
-            live_at(&mut app, 26.0, 1);
-            if app.world().resource::<ColonyState>().stage_raid.is_none() {
-                break;
+        let wait = |app: &mut App, hours: f32| {
+            // L'équipage est à l'abri et le camp silencieux : seul le calendrier compte
+            for _ in 0..hours as usize {
+                app.world_mut().resource_mut::<ColonyState>().resonance = 0.0;
+                app.world_mut().resource_mut::<ActiveDilemma>().current = None;
+                app.world_mut().resource_mut::<ColonyState>().paused = false;
+                run_hours(app, 1.0);
             }
-        }
-        let attacks = |app: &App| app.world().resource::<ColonyState>().stage_raid.is_some();
-        assert!(!attacks(&app));
-        assert!(app.world().resource::<ColonyState>().logs.iter().any(|l| l.contains("ASSAUT DU REVEIL : 6")));
-        // Redescendre puis remonter ne rappelle pas l'assaut
-        live_at(&mut app, 20.0, 1);
-        live_at(&mut app, 26.0, 1);
-        assert!(!attacks(&app));
-        // Sans nid actif, le palier suivant est paisible
-        let world = app.world_mut();
-        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
-            n.alive = false;
-        }
-        live_at(&mut app, 51.0, 1);
-        assert!(!attacks(&app) && app.world().resource::<ColonyState>().life_stage == 2);
+            let s = app.world().resource::<ColonyState>();
+            (s.attack.announced_in().is_some(), s.logs.iter().filter(|l| l.contains("ATTAQUE :")).count())
+        };
+        assert_eq!(wait(&mut app, 40.0), (false, 0));
+        assert_eq!(count::<HostileCreature>(&mut app), 0);
+        assert_eq!(wait(&mut app, 9.0), (true, 0));
+        assert_eq!(wait(&mut app, 7.0), (false, 1));
     }
 
     #[test]
-    fn picked_plants_come_back_where_they_grew_once_the_planet_wakes() {
+    fn without_a_nest_no_attack_comes_and_noise_brings_it_sooner() {
+        let left = |nests: bool, resonance: f32| {
+            let mut app = headless_game();
+            go_to(&mut app, AppScreen::Playing);
+            let world = app.world_mut();
+            for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+                n.alive = nests;
+            }
+            world.resource_mut::<ColonyState>().resonance = resonance;
+            run_hours(&mut app, 4.0);
+            let s = app.world().resource::<ColonyState>();
+            serde_json::to_value(s.attack).unwrap()["hours"].as_f64().unwrap()
+        };
+        let (none, calm, loud) = (left(false, 90.0), left(true, 0.0), left(true, 90.0));
+        assert!((none - 52.0).abs() < 0.01 && (calm - 48.0).abs() < 0.2 && (loud - 46.0).abs() < 0.3, "{none} {calm} {loud}");
+    }
+
+    #[test]
+    fn picked_plants_come_back_where_they_grew() {
         let mut app = headless_game();
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
@@ -624,65 +632,13 @@ mod tests {
         for e in world.query::<(Entity, &ResourceNode)>().iter(world).filter(|(_, n)| n.kind.is_plant()).map(|(e, _)| e).collect::<Vec<_>>() {
             world.entity_mut(e).despawn_recursive();
         }
-        live_at(&mut app, 10.0, 20);
         assert_eq!(spots(&mut app).len(), 0);
-        live_at(&mut app, 30.0, 20);
+        live_at(&mut app, 0.0, 32);
         let back = spots(&mut app);
         assert!((1..=3).contains(&back.len()), "{}", back.len());
         assert!(back.iter().all(|p| all.contains(p)));
         let world = app.world_mut();
         assert!(world.query::<&ResourceNode>().iter(world).all(|n| !n.kind.is_plant() || !n.marked));
-    }
-
-    #[test]
-    fn at_half_life_herds_grow_and_fields_ripen_faster() {
-        use crate::buildings::spawn_building;
-        use crate::food::Field;
-        use crate::state::BuildingType;
-        use crate::world::SharedMaterials;
-        use bevy::ecs::system::RunSystemOnce;
-        let after = |life: f32| {
-            let mut app = headless_game();
-            go_to(&mut app, AppScreen::Playing);
-            let world = app.world_mut();
-            for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
-                n.alive = false;
-            }
-            world
-                .run_system_once(|mut commands: Commands, shared: Res<SharedMaterials>| {
-                    spawn_building(&mut commands, &shared, BuildingType::Field, 12.0, 9.0, true);
-                })
-                .unwrap();
-            live_at(&mut app, life, 12);
-            let world = app.world_mut();
-            let mut sown: Field = serde_json::from_str(r#"{"crop":"Cactus","planted":"Cactus","growth":0.0}"#).unwrap();
-            std::mem::swap(&mut *world.query::<&mut Field>().single_mut(world), &mut sown);
-            live_at(&mut app, life, 6);
-            let world = app.world_mut();
-            let growth = serde_json::to_value(world.query::<&Field>().single(world)).unwrap()["growth"].as_f64().unwrap();
-            live_at(&mut app, life, 40);
-            (count::<PeacefulAnimal>(&mut app), growth)
-        };
-        let (dry, green) = (after(40.0), after(60.0));
-        assert_eq!((dry.0, green.0), (4, 7));
-        assert!((green.1 / dry.1 - 1.3).abs() < 0.15, "{dry:?} {green:?}");
-    }
-
-    #[test]
-    fn a_green_valley_is_cooler_and_cheers_the_crew() {
-        use crate::mood::Cause;
-        let mut app = headless_game();
-        go_to(&mut app, AppScreen::Playing);
-        let noon = |app: &mut App, life: f32| {
-            let mut s = app.world_mut().resource_mut::<ColonyState>();
-            (s.hour, s.life, s.weather, s.weather_timer) = (12.0, life, crate::state::Weather::Clear, 500.0);
-            run_hours(app, 1.5);
-            let world = app.world_mut();
-            let happy = world.query::<&Colonist>().iter(world).all(|c| c.mood.causes().any(|c| c == Cause::GreenValley));
-            (world.resource::<ColonyState>().temp_c > 35.0, happy)
-        };
-        assert_eq!(noon(&mut app, 60.0), (true, false));
-        assert_eq!(noon(&mut app, 80.0), (false, true));
     }
 
     #[test]
@@ -701,7 +657,7 @@ mod tests {
         };
         assert_eq!(look(&mut app), (0, 0.0));
         let mut before = (0, 0.0);
-        for (life, news) in [(25.0, "eveille"), (50.0, "respire"), (75.0, "refleurit"), (100.0, "vivante")] {
+        for (life, news) in [(25.0, "herbe"), (50.0, "gagne"), (75.0, "fleurs"), (100.0, "Toute la vallee")] {
             app.world_mut().resource_mut::<ColonyState>().life = life;
             app.update();
             app.update();
@@ -957,7 +913,7 @@ mod tests {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
         // Et d'avant le Réveil
-        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer", "tech_tree", "goods", "wrecks"] {
+        for key in ["life", "life_stage", "attack", "orders", "regrow_timer", "tech_tree", "goods", "wrecks"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();

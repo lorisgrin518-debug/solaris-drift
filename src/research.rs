@@ -72,7 +72,7 @@ impl Species {
         match self {
             Self::Gourd => "Pleine d'eau : recolte doublee ; se cultive",
             Self::Aloe => "1 kit medical par plante ; se cultive",
-            Self::Lily => "Apaise la Resonance ; se cultive",
+            Self::Lily => "Etouffe le bruit du camp ; se cultive",
             Self::Ember => "Recolte doublee, moral + ; se cultive",
             Self::Dromacristal | Self::Fennec | Self::Carapace => "Apprivoise, il produit 50% de rations en plus",
             _ => "Points faibles connus : degats +25%",

@@ -123,7 +123,7 @@ fn spawn_main_menu(
                     TextColor(TEXT_GOLD),
                 ));
                 card.spawn((
-                    Text::new("Survie & Colonie 3D - Batiments dynamiques, Faune & Resonance"),
+                    Text::new("Survie & Colonie 3D - Batiments dynamiques, Faune & Attaques"),
                     TextFont { font_size: 14.5, ..default() },
                     TextColor(TEXT_MUTED),
                 ));

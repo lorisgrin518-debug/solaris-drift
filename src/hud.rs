@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::industry::Good;
 use crate::research::Tech;
-use crate::awakening::next_bonus;
+use crate::attacks::noise_label;
 use crate::buildings::{BuildStatus, Building};
 use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
@@ -67,9 +67,9 @@ enum HudText {
     Clock,
     Weather,
     Power,
-    Resonance,
-    Life,
-    Stage,
+    Monoliths,
+    Noise,
+    Attack,
     Objective,
     Hint,
     Resource(Icon),
@@ -253,9 +253,9 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                 }))
                 .with_children(|row| {
                     row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|lines| {
-                        lines.spawn((HudText::Resonance, text("", 12.5, CYAN)));
-                        lines.spawn((HudText::Life, text("", 12.5, LIFE)));
-                        lines.spawn((HudText::Stage, text("", 11.0, TEXT_MUTED)));
+                        lines.spawn((HudText::Monoliths, text("", 12.5, CYAN)));
+                        lines.spawn((HudText::Attack, text("", 12.5, LIFE)));
+                        lines.spawn((HudText::Noise, text("", 11.0, TEXT_MUTED)));
                     });
                     row.spawn((
                         Button,
@@ -648,7 +648,7 @@ fn update_world_labels(
 }
 
 fn is_danger(log: &str) -> bool {
-    ["ASSAUT", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete", "craquer", "CRISE"]
+    ["ASSAUT", "ATTAQUE", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete", "craquer", "CRISE"]
         .iter()
         .any(|w| log.contains(w))
 }
@@ -685,18 +685,14 @@ fn update_hud_text(
                 };
                 (format!("+{:.0} / -{:.0} W{stored}", state.power_gen, state.power_use), c)
             }
-            HudText::Resonance => {
-                let c = if state.resonance > 60.0 { Color::srgb(0.98, 0.42, 0.28) } else { CYAN };
-                (format!("Resonance {:.0}%   Monolithes {}/3", state.resonance, state.monoliths_active), c)
+            HudText::Monoliths => {
+                (format!("Monolithes {}/3", state.monoliths_active), CYAN)
             }
-            HudText::Life => {
-                let c = if state.life_rate < 0.0 { TEXT_GOLD } else { LIFE };
-                (format!("Vie {:.0}%   {:+.1} par jour", state.life.floor(), state.life_rate * 24.0), c)
-            }
-            HudText::Stage => match state.stage_raid {
-                Some((hours, _)) => (format!("ASSAUT DES NIDS dans {:.0}h", hours.ceil()), Color::srgb(0.98, 0.42, 0.28)),
-                None => (next_bonus(state.life).into(), TEXT_MUTED),
+            HudText::Attack => match state.attack.announced_in() {
+                Some(hours) => (format!("ATTAQUE dans {:.0}h", hours.ceil()), Color::srgb(0.98, 0.42, 0.28)),
+                None => ("Aucune attaque en vue".into(), LIFE),
             },
+            HudText::Noise => (format!("Bruit du camp : {}", noise_label(state.resonance)), TEXT_MUTED),
             HudText::Objective => (state.current_objective(), TEXT_GOLD),
             HudText::Hint => {
                 let hint = if let Some((k, tech)) = hovered.and_then(|k| Tech::for_building(k).filter(|_| !state.research.allows(k)).map(|t| (k, t))) {

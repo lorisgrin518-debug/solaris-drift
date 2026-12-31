@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::expedition::Expeditions;
 use crate::food::Pantry;
 use crate::armory::Orders;
+use crate::attacks::NextAttack;
 use crate::industry::Goods;
 use crate::research::{Research, Species, Tech, Topic};
 
@@ -135,7 +136,7 @@ impl BuildingType {
             Self::Fence => "Arrete les creatures au sol tant qu'elle tient",
             Self::Watchtower => "Un tireur y monte pendant une attaque : il voit loin et reste hors d'atteinte des creatures au sol",
             Self::Turret => "Defense auto contre la faune (6W)",
-            Self::Absorber => "Reduit la Resonance du desert (5W)",
+            Self::Absorber => "Etouffe le bruit du camp, qui attire les attaques (5W)",
             Self::Farm => "Produit 1 ration toutes les 2 heures, sans travail",
             Self::Kitchen => "Un colon y cuisine les plats demandes dans Fabriquer (3W)",
             Self::Medbay => "Soigne les colons blesses (4W)",
@@ -272,19 +273,16 @@ pub struct ColonyState {
     pub weather_timer: f32,
     pub temp_c: f32,
     pub resonance: f32,
-    /// Réveil de la planète, de 0 à 100, gain par heure et paliers déjà annoncés. Absents des premières sauvegardes.
+    /// Verdure de la vallée, de 0 à 100, et changements de décor déjà annoncés. Absents des premières sauvegardes.
     #[serde(default)]
     pub life: f32,
-    #[serde(default)]
-    pub life_rate: f32,
     #[serde(default)]
     pub life_stage: usize,
     /// Faux dans les parties d'avant les technologies.
     #[serde(default)]
     pub tech_tree: bool,
-    /// Assaut de palier annoncé : heures restantes et nombre de créatures.
     #[serde(default)]
-    pub stage_raid: Option<(f32, usize)>,
+    pub attack: NextAttack,
     #[serde(default)]
     pub regrow_timer: f32,
     pub alert: bool,
@@ -339,10 +337,9 @@ impl Default for ColonyState {
             temp_c: 26.0,
             resonance: 10.0,
             life: 0.0,
-            life_rate: 0.0,
             life_stage: 0,
             tech_tree: true,
-            stage_raid: None,
+            attack: NextAttack::default(),
             regrow_timer: 0.0,
             alert: false,
             scrap: 55.0,
@@ -533,8 +530,8 @@ pub const DILEMMAS: [DilemmaChoice; 4] = [
         id: 0,
         title: "PLUIE DE METEORITES CRISTALLINES",
         desc: "Des fragments de cristal tombent a proximite du camp. Leurs vibrations attirent la faune locale.",
-        option_a: "Recuperer les eclats (+22 Cristal, +12 Ferr., +18% Resonance)",
-        option_b: "Mettre le camp a l'abri (-10% Resonance, +10 Rations)",
+        option_a: "Recuperer les eclats (+22 Cristal, +12 Ferr., mais beaucoup de bruit)",
+        option_b: "Mettre le camp a l'abri (moins de bruit, +10 Rations)",
     },
     DilemmaChoice {
         id: 1,
@@ -547,8 +544,8 @@ pub const DILEMMAS: [DilemmaChoice; 4] = [
         id: 2,
         title: "SURCHARGE SOLAIRE IMMINENTE",
         desc: "Une vague magnetique traverse Khepri-IV. Vos capteurs peuvent capter l'energie ou la dissiper.",
-        option_a: "Capturer la vague (+18 Cristal, +25 Science, +14% Resonance)",
-        option_b: "Proteger les condenseurs (+18 Eau, -8% Resonance)",
+        option_a: "Capturer la vague (+18 Cristal, +25 Science, mais du bruit)",
+        option_b: "Proteger les condenseurs (+18 Eau, moins de bruit)",
     },
     DilemmaChoice {
         id: 3,

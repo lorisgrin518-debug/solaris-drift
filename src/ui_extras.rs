@@ -272,7 +272,7 @@ fn handle_dilemma_buttons(
                         (0, DilemmaPick::B) => {
                             state.resonance = (state.resonance - 10.0).max(0.0);
                             state.food += 10.0;
-                            state.log("Camp abrite : -10% Resonance, +10 Rations.");
+                            state.log("Camp abrite : moins de bruit, +10 Rations.");
                         }
                         (1, DilemmaPick::A) => {
                             state.scrap += 25.0;
@@ -295,7 +295,7 @@ fn handle_dilemma_buttons(
                         (2, DilemmaPick::B) => {
                             state.water += 18.0;
                             state.resonance = (state.resonance - 8.0).max(0.0);
-                            state.log("Condenseurs proteges : +18 Eau, -8% Resonance.");
+                            state.log("Condenseurs proteges : +18 Eau, moins de bruit.");
                         }
                         (_, DilemmaPick::A) => {
                             state.water = (state.water - 10.0).max(0.0);

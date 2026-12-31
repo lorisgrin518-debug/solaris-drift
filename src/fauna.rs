@@ -8,11 +8,9 @@ use crate::research::Species;
 use crate::session::NewGameSet;
 use crate::state::{
     ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
-    SpawnVfxEvent, TriggerRaidEvent,
+    SpawnVfxEvent,
 };
 use crate::world::AlienNest;
-
-use crate::awakening::herd_bonus;
 
 pub struct FaunaPlugin;
 
@@ -22,7 +20,7 @@ impl Plugin for FaunaPlugin {
             .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
-                (update_resonance_and_raids, (update_hostiles, separate_hostiles).chain(), update_turrets, update_peaceful, renew_herds, age_carcasses)
+                ((update_hostiles, separate_hostiles).chain(), update_turrets, update_peaceful, renew_herds, age_carcasses)
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -174,12 +172,11 @@ fn renew_herds(
     mut state: ResMut<ColonyState>,
     animals: Query<(), With<PeacefulAnimal>>,
 ) {
-    if state.paused || animals.iter().count() >= HERD_SIZE + herd_bonus(state.life) {
+    if state.paused || animals.iter().count() >= HERD_SIZE {
         return;
     }
     state.herd_timer += time.delta_secs() * state.speed / 10.0;
-    let wait = if herd_bonus(state.life) > 0 { HERD_RETURN_HOURS / 2.0 } else { HERD_RETURN_HOURS };
-    if state.herd_timer < wait {
+    if state.herd_timer < HERD_RETURN_HOURS {
         return;
     }
     state.herd_timer = 0.0;
@@ -231,49 +228,6 @@ fn face(tr: &mut Transform, target: Vec3, dt: f32) {
     if dir.length() > 0.1 {
         let heading = Transform::default().looking_to(dir, Vec3::Y).rotation;
         tr.rotation = tr.rotation.slerp(heading, (dt * 5.0).min(1.0));
-    }
-}
-
-fn update_resonance_and_raids(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut state: ResMut<ColonyState>,
-    mut raid_evs: EventReader<TriggerRaidEvent>,
-    nests: Query<(&AlienNest, &Transform)>,
-) {
-    let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
-    if dt > 0.0 {
-        state.resonance = (state.resonance - dt / 10.0 * 0.4).clamp(0.0, 100.0);
-    }
-
-    let closest_nest = nests
-        .iter()
-        .filter(|(n, _)| n.alive)
-        .min_by(|(_, a), (_, b)| a.translation.length().total_cmp(&b.translation.length()))
-        .map(|(_, t)| t.translation);
-
-    let Some(nest_pos) = closest_nest else { return };
-    let mut rng = rand::thread_rng();
-    let pool = [
-        HostileKind::Skitter, HostileKind::Spitter, HostileKind::Burrower,
-        HostileKind::Wasp, HostileKind::Brute, HostileKind::Golem,
-    ];
-
-    let mut trigger_size: Option<(usize, String)> = None;
-    for ev in raid_evs.read() {
-        trigger_size = Some((ev.size, ev.label.clone()));
-    }
-    if state.resonance >= 75.0 && trigger_size.is_none() {
-        state.resonance -= 38.0;
-        trigger_size = Some((3 + state.day as usize, "ASSAUT DE RESONANCE".into()));
-    }
-
-    if let Some((count, label)) = trigger_size {
-        for _ in 0..count {
-            let kind = pool[rng.gen_range(0..pool.len())];
-            spawn_hostile(&mut commands, kind, nest_pos);
-        }
-        state.log(format!("{label} : {count} creatures sortent du nid !"));
     }
 }
 

@@ -2,7 +2,7 @@ use bevy::pbr::{FogVolume, VolumetricLight};
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::awakening::{clear_sky, cooling};
+use crate::awakening::clear_sky;
 use crate::state::{AppScreen, ColonyState, Weather};
 
 pub struct AtmospherePlugin;
@@ -88,7 +88,7 @@ fn update_atmosphere(
     let day_k = (ang.sin() * 1.4).clamp(0.0, 1.0);
     let dusk = (1.0 - (day_k - 0.35).abs() * 2.8).max(0.0);
     state.temp_c = 8.0
-        + day_k * (34.0 - cooling(state.life))
+        + day_k * 34.0
         + if state.weather == Weather::Flare { 9.0 } else { 0.0 }
         - if state.weather == Weather::Storm { 5.0 } else { 0.0 };
 
