@@ -9,6 +9,7 @@ use crate::shaders::{generate_sand_normal_image, OasisWaterMaterial, WaterUnifor
 use crate::buildings::Building;
 use crate::map::{set_relief, MapCode, MapLayout};
 use crate::props::{crystal_mesh, rock_mesh, tuft_mesh};
+use crate::research::{Research, Species};
 use crate::session::NewGameSet;
 use crate::state::{ground_pos, height_at, AppScreen, MAP_HALF};
 
@@ -69,17 +70,35 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    pub fn label(self) -> &'static str {
+    /// Espèce à étudier ; le cactus est déjà connu de l'équipage.
+    pub fn species(self) -> Option<Species> {
+        match self {
+            Self::Gourd => Some(Species::Gourd),
+            Self::Aloe => Some(Species::Aloe),
+            Self::Lily => Some(Species::Lily),
+            Self::Ember => Some(Species::Ember),
+            _ => None,
+        }
+    }
+
+    pub fn label(self, research: &Research) -> String {
+        if let Some(species) = self.species() {
+            let usage = if research.knows(species) {
+                species.finding()
+            } else if research.has_sample(species) {
+                "Usage inconnu : echantillon a etudier au Bureau de recherche"
+            } else {
+                "Usage inconnu : a cueillir pour prelever un echantillon"
+            };
+            return format!("{}\n{usage}", research.name_of(species));
+        }
         match self {
             Self::Scrap => "Epave metallique (Ferraille)",
             Self::Stone => "Rocher basalte (Roche)",
             Self::Crystal => "Gisement de cristal",
-            Self::Cactus => "Cactus d'oasis (Eau + Rations)",
-            Self::Gourd => "Gourde des sables\nBeaucoup d'eau",
-            Self::Aloe => "Aloes de verre\n1 kit medical une fois la plante entierement cueillie",
-            Self::Lily => "Lys-echo\nLe cueillir apaise la Resonance",
-            Self::Ember => "Buisson-braise\nRations, et du moral pour qui les cueille",
+            _ => "Cactus d'oasis (Eau + Rations)",
         }
+        .into()
     }
 
     pub fn is_plant(self) -> bool {

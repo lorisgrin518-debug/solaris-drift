@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
 use crate::fauna::HostileCreature;
+use crate::research::{Topic, SPECIES_SCIENCE};
 use crate::schedule::{Schedule, Slot};
 use crate::session::NewGameSet;
 use crate::skills::{Interest, Job, Priorities, Priority, Skill, Skills, Trait, TraitMods};
@@ -100,9 +101,9 @@ impl Colonist {
             work_timer: 0.0,
             progress: 0.0,
             walk_phase: 0.0,
-            skills: Skills::new([4; 5], [Interest::Neutral; 5]),
+            skills: Skills::new([4; 6], [Interest::Neutral; 6]),
             traits: &[],
-            priorities: Priorities([Priority::Normal; 5]),
+            priorities: Priorities([Priority::Normal; 6]),
             job: None,
             schedule: Schedule::default(),
         }
@@ -202,8 +203,8 @@ impl Colonist {
     }
 
     /// Applique un kit médical. Sans effet (`false`) sur un colon décédé.
-    pub fn apply_medkit(&mut self) -> bool {
-        self.treat(55.0)
+    pub fn apply_medkit(&mut self, bonus: f32) -> bool {
+        self.treat(55.0 + bonus)
     }
 
     fn treat(&mut self, amount: f32) -> bool {
@@ -233,28 +234,28 @@ fn spawn_colonists(
     ];
     use Interest::{Dislikes, Incapable, Likes, Neutral};
     use Priority::{High, Low, Never, Normal};
-    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat
-    // Priorités : Soigner, Construire, Reparer, Cueillir, Extraire
-    let profiles: [(Skills, &'static [Trait], [Priority; 5]); 4] = [
+    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat, Science
+    // Priorités : Soigner, Construire, Reparer, Cueillir, Extraire, Etudier
+    let profiles: [(Skills, &'static [Trait], [Priority; 6]); 4] = [
         (
-            Skills::new([7, 4, 2, 2, 3], [Likes, Neutral, Dislikes, Neutral, Neutral]),
+            Skills::new([7, 4, 2, 2, 3, 4], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral]),
             &[Trait::MasterBuilder, Trait::Tireless, Trait::BigEater],
-            [Low, High, High, Never, Normal],
+            [Low, High, High, Never, Normal, Low],
         ),
         (
-            Skills::new([3, 6, 3, 0, 7], [Neutral, Likes, Neutral, Incapable, Likes]),
+            Skills::new([3, 6, 3, 0, 7, 1], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes]),
             &[Trait::Scavenger, Trait::SharpEye, Trait::HeavySleeper],
-            [Never, Normal, Normal, Normal, High],
+            [Never, Normal, Normal, Normal, High, Never],
         ),
         (
-            Skills::new([2, 3, 8, 4, 2], [Dislikes, Neutral, Likes, Likes, Neutral]),
+            Skills::new([2, 3, 8, 4, 2, 5], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral]),
             &[Trait::GreenThumb, Trait::Frugal, Trait::Fragile],
-            [Normal, Low, Never, High, Low],
+            [Normal, Low, Never, High, Low, Normal],
         ),
         (
-            Skills::new([2, 2, 4, 8, 3], [Neutral, Dislikes, Neutral, Likes, Dislikes]),
+            Skills::new([2, 2, 4, 8, 3, 6], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes]),
             &[Trait::Surgeon, Trait::Optimist, Trait::Pacifist],
-            [High, Normal, Low, Normal, Never],
+            [High, Normal, Low, Normal, Never, High],
         ),
     ];
     let head_mat = materials.add(StandardMaterial {
@@ -457,6 +458,11 @@ fn update_colonists(
                         c.order = ColonistOrder::Auto;
                         continue;
                     }
+                    if n.kind.species().is_some_and(|s| !state.research.worth_picking(s)) {
+                        state.log("Usage inconnu : etudiez d'abord l'echantillon au Bureau de recherche.");
+                        c.order = ColonistOrder::Auto;
+                        continue;
+                    }
                     n.marked = true;
                     c.status = "Recolte (ordre)";
                     let n_pos = ntr.translation;
@@ -560,7 +566,7 @@ fn update_colonists(
 
         // --- IA autonome à regroupement spatial ---
         // Pour chaque tâche, la cible la plus proche ; puis la priorité du colon décide
-        let mut targets: [Option<(Entity, Vec3, f32)>; 5] = [None; 5];
+        let mut targets: [Option<(Entity, Vec3, f32)>; 6] = [None; 6];
         let here = tr.translation;
         let mut offer = |job: Job, target: Entity, pos: Vec3| {
             let d = here.distance(pos);
@@ -575,6 +581,9 @@ fn update_colonists(
             }
         }
         for (b_ent, b, btr) in &buildings {
+            if b.kind == BuildingType::Lab && b.efficiency() > 0.0 && state.research.topic().is_some() {
+                offer(Job::Study, b_ent, btr.translation);
+            }
             let needs_build = b.status == BuildStatus::Blueprint;
             let needs_repair = b.status == BuildStatus::Built && b.hp_ratio() < 0.92 && (time.elapsed_secs() - b.last_hit) > 4.0 && state.scrap >= 1.0;
             if needs_build {
@@ -584,7 +593,7 @@ fn update_colonists(
             }
         }
         for (n_ent, n, ntr) in &nodes {
-            if n.marked && n.amount > 0.0 {
+            if n.marked && n.amount > 0.0 && n.kind.species().map_or(true, |s| state.research.worth_picking(s)) {
                 offer(node_job(n.kind), n_ent, ntr.translation);
             }
         }
@@ -617,7 +626,24 @@ fn update_colonists(
                 if c.work_timer >= 4.0 {
                     c.work_timer = 0.0;
                     // De 35 à 85 points selon le niveau (55 à la main, sans médecin)
-                    treated.push((target, 35.0 + 5.0 * c.skills.level(Skill::Medicine) as f32));
+                    treated.push((target, 35.0 + 5.0 * c.skills.level(Skill::Medicine) as f32 + state.research.medkit_bonus()));
+                }
+            }
+        } else if job == Job::Study {
+            c.status = "Etudie";
+            if tr.translation.distance(target_pos) > 2.4 {
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+            } else if let (Some(topic), Ok((_, lab, _))) = (state.research.topic(), buildings.get(target)) {
+                let useful = c.practice(Skill::Science, work, &mut state) * lab.efficiency();
+                let finished = state.research.advance(useful);
+                c.progress = state.research.ratio(topic);
+                match finished {
+                    Some(Topic::Species(s)) => {
+                        state.science += SPECIES_SCIENCE;
+                        state.log(format!("{} identifie : {} ! {}.", c.name, s.real_name(), s.finding()));
+                    }
+                    Some(Topic::Project(p)) => state.log(format!("Projet termine : {}. {}.", p.name(), p.effect())),
+                    None => {}
                 }
             }
         } else if matches!(job, Job::Build | Job::Repair) {
@@ -700,6 +726,15 @@ fn node_job(kind: NodeKind) -> Job {
 
 /// Ce que rapporte une récolte de `take` unités ; `last` quand le gisement est épuisé.
 fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32, last: bool) {
+    // Tant que l'espèce n'est pas étudiée, on en rapporte surtout un échantillon
+    let mut take = take;
+    if let Some(species) = kind.species() {
+        state.collect_sample(species);
+        take *= state.research.plant_yield(species);
+        if !state.research.knows(species) && matches!(kind, NodeKind::Aloe | NodeKind::Lily) {
+            return;
+        }
+    }
     match kind {
         NodeKind::Scrap => { state.scrap += take * c.mods().scrap; state.resonance += 0.4; }
         NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
@@ -775,7 +810,7 @@ fn colonist_combat(
             } else {
                 Color::srgb(1.0, 0.80, 0.25)
             };
-            h.hp -= c.attack_damage();
+            h.hp -= c.attack_damage() * state.research.damage_against(h.kind.species());
             c.practice(Skill::Combat, 2.0, &mut state);
             c.fire_cd = 1.05;
             vfx_ev.send(SpawnVfxEvent::Laser {
@@ -788,7 +823,7 @@ fn colonist_combat(
                 color: col,
             });
             if h.hp <= 0.0 {
-                *state.kills.entry(h.kind.name().into()).or_insert(0) += 1;
+                state.record_kill(h.kind.species());
                 state.crystal += 3.0;
                 commands.entity(h_ent).despawn_recursive();
             }
@@ -830,12 +865,12 @@ mod tests {
         let mut c = colonist();
         c.health = 20.0;
         c.injured = true;
-        assert!(c.apply_medkit());
+        assert!(c.apply_medkit(0.0));
         assert_eq!(c.health, 75.0);
         assert!(!c.injured);
 
         c.health = 0.0;
-        assert!(!c.apply_medkit());
+        assert!(!c.apply_medkit(0.0));
         assert_eq!(c.health, 0.0);
     }
 
@@ -867,8 +902,8 @@ mod tests {
     fn skill_speeds_up_work_and_traits_change_needs() {
         let mut state = ColonyState::default();
         let (mut novice, mut expert) = (colonist(), colonist());
-        novice.skills = Skills::new([0; 5], [Interest::Neutral; 5]);
-        expert.skills = Skills::new([9; 5], [Interest::Neutral; 5]);
+        novice.skills = Skills::new([0; 6], [Interest::Neutral; 6]);
+        expert.skills = Skills::new([9; 6], [Interest::Neutral; 6]);
         assert!(expert.practice(Skill::Mining, 1.0, &mut state) > novice.practice(Skill::Mining, 1.0, &mut state));
         assert!(expert.attack_damage() > novice.attack_damage());
 
@@ -884,8 +919,8 @@ mod tests {
     fn liked_work_lifts_morale_and_talents_double_the_pace() {
         let mut state = ColonyState::default();
         let (mut happy, mut grumpy) = (colonist(), colonist());
-        happy.skills = Skills::new([4; 5], [Interest::Likes; 5]);
-        grumpy.skills = Skills::new([4; 5], [Interest::Dislikes; 5]);
+        happy.skills = Skills::new([4; 6], [Interest::Likes; 6]);
+        grumpy.skills = Skills::new([4; 6], [Interest::Dislikes; 6]);
         let normal = happy.practice(Skill::Botany, 20.0, &mut state);
         grumpy.practice(Skill::Botany, 20.0, &mut state);
         assert!(happy.morale > 75.0 && grumpy.morale < 75.0);
@@ -923,6 +958,8 @@ mod tests {
     fn each_desert_plant_has_its_own_use() {
         let (mut c, mut st) = (colonist(), ColonyState::default());
         let (water, food, meds, morale) = (st.water, st.food, st.meds, c.morale);
+        use crate::research::{research_knowing, Species};
+        st.research = research_knowing(&[Species::Gourd, Species::Ember, Species::Aloe, Species::Lily]);
         st.resonance = 5.0;
         collect(&mut c, &mut st, NodeKind::Gourd, 5.0, false);
         assert!(st.water > water && st.food == food);

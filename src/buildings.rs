@@ -45,6 +45,23 @@ pub struct Building {
 }
 
 impl Building {
+    /// Bâtiment terminé et intact.
+    pub fn built(kind: BuildingType) -> Self {
+        Self {
+            kind,
+            hp: kind.max_hp(),
+            max_hp: kind.max_hp(),
+            progress: 1.0,
+            status: BuildStatus::Built,
+            powered: true,
+            heat: 0.0,
+            tilt: Vec2::ZERO,
+            shake: 0.0,
+            last_hit: -99.0,
+            turret_cd: 0.0,
+        }
+    }
+
     pub fn hp_ratio(&self) -> f32 {
         (self.hp / self.max_hp).clamp(0.0, 1.0)
     }
@@ -106,21 +123,12 @@ pub fn spawn_building(
     z: f32,
     built: bool,
 ) -> Entity {
-    let max_hp = kind.max_hp();
     let entity = commands
         .spawn((
-            Building {
-                kind,
-                hp: if built { max_hp } else { 1.0 },
-                max_hp,
-                progress: if built { 1.0 } else { 0.0 },
-                status: if built { BuildStatus::Built } else { BuildStatus::Blueprint },
-                powered: true,
-                heat: 0.0,
-                tilt: Vec2::ZERO,
-                shake: 0.0,
-                last_hit: -99.0,
-                turret_cd: 0.0,
+            if built {
+                Building::built(kind)
+            } else {
+                Building { hp: 1.0, progress: 0.0, status: BuildStatus::Blueprint, ..Building::built(kind) }
             },
             Transform::from_translation(ground_pos(x, z, 0.0)),
             Visibility::default(),
@@ -313,6 +321,33 @@ pub fn spawn_building(
             add_part(meshes.add(Torus::new(0.26, 0.44)), s.scrap.clone(), v(1.25, 0.62, 0.3), Quat::from_rotation_x(FRAC_PI_2), false);
             add_part(meshes.add(Sphere::new(0.12)), s.amber.clone(), v(0.1, 1.15, 0.1), id, false);
         }
+        BuildingType::Lab => {
+            // Bureau sous un auvent : microscope, carnets, spécimen sous verre et étagère de plantes
+            add_part(meshes.add(Cuboid::new(3.4, 0.14, 2.6)), s.sandstone.clone(), v(0.0, 0.07, 0.0), id, true);
+            add_part(meshes.add(Cuboid::new(3.4, 1.7, 0.12)), s.wood.clone(), v(0.0, 0.95, -1.24), id, false);
+            for x in [-1.6, 1.6] {
+                add_part(meshes.add(Cylinder::new(0.08, 2.3)), s.wood.clone(), v(x, 1.15, 1.1), id, false);
+            }
+            add_part(meshes.add(Cuboid::new(3.7, 0.06, 1.5)), s.fabric.clone(), v(0.0, 2.05, -0.75), Quat::from_rotation_x(0.14), false);
+            add_part(meshes.add(Cuboid::new(2.2, 0.1, 0.9)), s.wood.clone(), v(-0.35, 0.92, 0.15), id, false);
+            for (x, z) in [(-1.35, -0.2), (0.65, -0.2), (-1.35, 0.5), (0.65, 0.5)] {
+                add_part(meshes.add(Cuboid::new(0.1, 0.76, 0.1)), s.wood.clone(), v(x, 0.52, z), id, false);
+            }
+            // Microscope
+            add_part(meshes.add(Cuboid::new(0.34, 0.06, 0.4)), s.basalt.clone(), v(-0.95, 1.0, 0.15), id, false);
+            add_part(meshes.add(Cylinder::new(0.08, 0.5)), s.scrap.clone(), v(-0.95, 1.28, 0.12), Quat::from_rotation_x(0.4), false);
+            // Carnets et spécimen
+            add_part(meshes.add(Cuboid::new(0.36, 0.07, 0.28)), s.red.clone(), v(-0.35, 1.0, 0.3), Quat::from_rotation_y(0.3), false);
+            add_part(meshes.add(Cuboid::new(0.34, 0.05, 0.26)), s.fabric.clone(), v(-0.35, 1.06, 0.3), Quat::from_rotation_y(-0.1), false);
+            add_part(meshes.add(Cylinder::new(0.2, 0.06)), s.basalt.clone(), v(0.35, 1.0, 0.1), id, false);
+            add_part(meshes.add(crystal_mesh(0.1, 0.42)), s.crystal.clone(), v(0.35, 1.02, 0.1), id, false);
+            // Étagère de plantes
+            add_part(meshes.add(Cuboid::new(0.55, 1.1, 0.9)), s.wood.clone(), v(1.3, 0.69, -0.6), id, false);
+            for (z, seed) in [(-0.85, 31), (-0.4, 32)] {
+                add_part(meshes.add(Cylinder::new(0.14, 0.2)), s.rust.clone(), v(1.3, 1.34, z), id, false);
+                add_part(meshes.add(tuft_mesh(9, 0.24, 0.45, seed)), s.plant.clone(), v(1.3, 1.42, z), id, false);
+            }
+        }
         BuildingType::Collector => {
             // Mât de recherche à trépied et coupole
             add_part(meshes.add(Cylinder::new(0.8, 0.2)), s.basalt.clone(), v(0.0, 0.1, 0.0), id, true);
@@ -435,7 +470,7 @@ fn update_buildings(
     for (_, b, _) in &buildings {
         if b.status != BuildStatus::Built || b.hp_ratio() < 0.2 { continue; }
         let r = b.hp_ratio().powf(0.8);
-        if b.kind == BuildingType::Solar { total_gen += b.kind.power_gen() * r * solar_mult; }
+        if b.kind == BuildingType::Solar { total_gen += b.kind.power_gen() * r * solar_mult * state.research.solar(); }
         else if b.kind == BuildingType::Collector { total_gen += b.kind.power_gen() * r; }
         total_use += b.kind.power_use();
         if b.kind == BuildingType::Battery { capacity += BATTERY_WH; }
@@ -470,9 +505,9 @@ fn update_buildings(
         // Production passive
         if dt > 0.0 {
             if b.kind == BuildingType::Condenser {
-                state.water += hours * 1.8 * e;
+                state.water += hours * 1.8 * e * state.research.condenser();
             } else if b.kind == BuildingType::Farm {
-                state.food += hours * 1.0 * e;
+                state.food += hours * 1.0 * e * state.research.farm();
             } else if b.kind == BuildingType::Collector {
                 state.science += hours * 1.4 * e;
                 state.crystal += hours * 0.35 * e;

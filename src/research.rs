@@ -1,0 +1,313 @@
+//! Recherche : espèces inconnues à étudier et projets payés en Science (règles pures, sans affichage).
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Species {
+    Gourd,
+    Aloe,
+    Lily,
+    Ember,
+    Dromacristal,
+    Fennec,
+    Carapace,
+    Skitter,
+    Spitter,
+    Burrower,
+    Wasp,
+    Brute,
+    Golem,
+}
+
+impl Species {
+    pub const ALL: [Self; 13] = [
+        Self::Gourd, Self::Aloe, Self::Lily, Self::Ember,
+        Self::Dromacristal, Self::Fennec, Self::Carapace,
+        Self::Skitter, Self::Spitter, Self::Burrower, Self::Wasp, Self::Brute, Self::Golem,
+    ];
+
+    pub fn real_name(self) -> &'static str {
+        match self {
+            Self::Gourd => "Gourde des sables",
+            Self::Aloe => "Aloes de verre",
+            Self::Lily => "Lys-echo",
+            Self::Ember => "Buisson-braise",
+            Self::Dromacristal => "Dromacristal",
+            Self::Fennec => "Fennec solaire",
+            Self::Carapace => "Carapace-prisme",
+            Self::Skitter => "Trotteur cristallin",
+            Self::Spitter => "Cracheur acide",
+            Self::Burrower => "Fouisseur des dunes",
+            Self::Wasp => "Guepe solaire",
+            Self::Brute => "Broyeur des dunes",
+            Self::Golem => "Golem piezo",
+        }
+    }
+
+    /// Nom donné par l'équipage avant toute étude.
+    pub fn provisional_name(self) -> &'static str {
+        match self {
+            Self::Gourd => "Gros bulbe orange",
+            Self::Aloe => "Plante aux lames vertes",
+            Self::Lily => "Fleur violette",
+            Self::Ember => "Arbuste a baies rouges",
+            Self::Dromacristal => "Grand herbivore bossu",
+            Self::Fennec => "Petit coureur roux",
+            Self::Carapace => "Animal a carapace",
+            Self::Skitter => "Petite bete violette",
+            Self::Spitter => "Bete verte qui crache",
+            Self::Burrower => "Bete brune des sables",
+            Self::Wasp => "Insecte volant jaune",
+            Self::Brute => "Grosse bete sombre",
+            Self::Golem => "Colosse turquoise",
+        }
+    }
+
+    /// Ce que l'étude apprend à l'équipage.
+    pub fn finding(self) -> &'static str {
+        match self {
+            Self::Gourd => "Pleine d'eau : recolte doublee",
+            Self::Aloe => "1 kit medical par plante entiere",
+            Self::Lily => "La cueillir apaise la Resonance",
+            Self::Ember => "Baies nourrissantes : recolte doublee, moral +",
+            Self::Dromacristal | Self::Fennec | Self::Carapace => "Apprivoise, il produit 50% de rations en plus",
+            _ => "Points faibles connus : degats +25%",
+        }
+    }
+
+    /// Sans étude, l'équipage ne sait rien tirer de cette plante.
+    fn useless_unknown(self) -> bool {
+        matches!(self, Self::Aloe | Self::Lily)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Project {
+    DewFilters,
+    FieldMedicine,
+    Irrigation,
+    SolarCells,
+}
+
+impl Project {
+    pub const ALL: [Self; 4] = [Self::DewFilters, Self::FieldMedicine, Self::Irrigation, Self::SolarCells];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DewFilters => "Filtres a rosee",
+            Self::FieldMedicine => "Medecine de terrain",
+            Self::Irrigation => "Irrigation lente",
+            Self::SolarCells => "Cellules ambrees",
+        }
+    }
+
+    pub fn effect(self) -> &'static str {
+        match self {
+            Self::DewFilters => "Condenseurs : eau +40%",
+            Self::FieldMedicine => "Kits medicaux : +20 sante",
+            Self::Irrigation => "Ombrieres : rations +50%",
+            Self::SolarCells => "Panneaux solaires : +25%",
+        }
+    }
+
+    pub fn cost(self) -> f32 {
+        match self {
+            Self::DewFilters | Self::FieldMedicine => 20.0,
+            Self::Irrigation => 25.0,
+            Self::SolarCells => 30.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Topic {
+    Species(Species),
+    Project(Project),
+}
+
+impl Topic {
+    /// Travail nécessaire, en secondes de jeu (10 s = 1 h) pour un chercheur moyen.
+    fn work(self) -> f32 {
+        match self {
+            Self::Species(_) => 30.0,
+            Self::Project(_) => 60.0,
+        }
+    }
+}
+
+/// Science gagnée à chaque espèce identifiée.
+pub const SPECIES_SCIENCE: f32 = 12.0;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Research {
+    samples: HashSet<Species>,
+    done: HashSet<Topic>,
+    progress: HashMap<Topic, f32>,
+    current: Option<Topic>,
+}
+
+impl Research {
+    pub fn knows(&self, species: Species) -> bool {
+        self.done.contains(&Topic::Species(species))
+    }
+
+    pub fn has(&self, project: Project) -> bool {
+        self.done.contains(&Topic::Project(project))
+    }
+
+    pub fn is_done(&self, topic: Topic) -> bool {
+        self.done.contains(&topic)
+    }
+
+    pub fn has_sample(&self, species: Species) -> bool {
+        self.samples.contains(&species)
+    }
+
+    /// Un projet payé garde son avancement si l'on change de sujet.
+    pub fn is_paid(&self, project: Project) -> bool {
+        self.progress.contains_key(&Topic::Project(project))
+    }
+
+    pub fn name_of(&self, species: Species) -> &'static str {
+        if self.knows(species) { species.real_name() } else { species.provisional_name() }
+    }
+
+    /// Renvoie `true` pour le premier échantillon d'une espèce inconnue.
+    pub fn add_sample(&mut self, species: Species) -> bool {
+        !self.knows(species) && self.samples.insert(species)
+    }
+
+    /// Inutile de continuer à cueillir une plante dont on a l'échantillon mais pas l'usage.
+    pub fn worth_picking(&self, species: Species) -> bool {
+        self.knows(species) || !species.useless_unknown() || !self.has_sample(species)
+    }
+
+    /// Sujet choisi par le joueur, sinon le premier échantillon en attente.
+    pub fn topic(&self) -> Option<Topic> {
+        self.current.or_else(|| {
+            Species::ALL.into_iter().find(|s| self.has_sample(*s) && !self.knows(*s)).map(Topic::Species)
+        })
+    }
+
+    /// Choisit le sujet à étudier ; un projet se paie une seule fois. `false` si c'est impossible.
+    pub fn choose(&mut self, topic: Topic, science: &mut f32) -> bool {
+        if self.is_done(topic) {
+            return false;
+        }
+        match topic {
+            Topic::Species(s) if !self.has_sample(s) => return false,
+            Topic::Project(p) if !self.is_paid(p) => {
+                if *science < p.cost() {
+                    return false;
+                }
+                *science -= p.cost();
+                self.progress.insert(topic, 0.0);
+            }
+            _ => {}
+        }
+        self.current = Some(topic);
+        true
+    }
+
+    /// Avancement d'un sujet, de 0 à 1.
+    pub fn ratio(&self, topic: Topic) -> f32 {
+        if self.is_done(topic) { 1.0 } else { self.progress.get(&topic).copied().unwrap_or(0.0) / topic.work() }
+    }
+
+    /// Fait avancer le sujet en cours. Renvoie ce sujet s'il vient d'être terminé.
+    pub fn advance(&mut self, work: f32) -> Option<Topic> {
+        let topic = self.topic()?;
+        let progress = self.progress.entry(topic).or_insert(0.0);
+        *progress += work;
+        if *progress < topic.work() {
+            return None;
+        }
+        self.done.insert(topic);
+        self.current = None;
+        Some(topic)
+    }
+
+    // --- Effets sur le jeu ---
+
+    pub fn damage_against(&self, species: Species) -> f32 {
+        if self.knows(species) { 1.25 } else { 1.0 }
+    }
+
+    pub fn tamed_yield(&self, species: Species) -> f32 {
+        if self.knows(species) { 1.5 } else { 1.0 }
+    }
+
+    pub fn plant_yield(&self, species: Species) -> f32 {
+        if self.knows(species) { 1.0 } else { 0.5 }
+    }
+
+    pub fn condenser(&self) -> f32 {
+        if self.has(Project::DewFilters) { 1.4 } else { 1.0 }
+    }
+
+    pub fn farm(&self) -> f32 {
+        if self.has(Project::Irrigation) { 1.5 } else { 1.0 }
+    }
+
+    pub fn solar(&self) -> f32 {
+        if self.has(Project::SolarCells) { 1.25 } else { 1.0 }
+    }
+
+    pub fn medkit_bonus(&self) -> f32 {
+        if self.has(Project::FieldMedicine) { 20.0 } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
+pub fn research_knowing(species: &[Species]) -> Research {
+    Research { done: species.iter().map(|s| Topic::Species(*s)).collect(), ..Default::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_is_studied_then_the_real_name_is_known() {
+        let mut r = Research::default();
+        assert_eq!(r.topic(), None);
+        assert_eq!(r.advance(100.0), None);
+        assert_eq!(r.name_of(Species::Aloe), "Plante aux lames vertes");
+        assert!(r.worth_picking(Species::Aloe));
+        assert!(r.add_sample(Species::Aloe) && !r.add_sample(Species::Aloe));
+        assert!(!r.worth_picking(Species::Aloe) && r.worth_picking(Species::Gourd));
+
+        assert_eq!(r.advance(20.0), None);
+        assert_eq!(r.advance(20.0), Some(Topic::Species(Species::Aloe)));
+        assert_eq!(r.name_of(Species::Aloe), "Aloes de verre");
+        assert!(r.worth_picking(Species::Aloe) && !r.add_sample(Species::Aloe));
+        assert_eq!(r.topic(), None);
+    }
+
+    #[test]
+    fn projects_cost_science_once_and_keep_their_progress() {
+        let mut r = Research::default();
+        let (dew, sun) = (Topic::Project(Project::DewFilters), Topic::Project(Project::SolarCells));
+        let mut science = 25.0;
+        assert!(!r.choose(sun, &mut science), "pas assez de Science");
+        assert!(r.choose(dew, &mut science));
+        assert_eq!(science, 5.0);
+        r.advance(30.0);
+        r.add_sample(Species::Gourd);
+        assert!(r.choose(Topic::Species(Species::Gourd), &mut science));
+        assert!(!r.choose(Topic::Species(Species::Golem), &mut science), "aucun echantillon");
+        r.advance(30.0);
+        assert!(r.choose(dew, &mut science), "deja paye");
+        assert_eq!((science, r.ratio(dew), r.condenser()), (5.0, 0.5, 1.0));
+        assert_eq!(r.advance(30.0), Some(dew));
+        assert_eq!(r.condenser(), 1.4);
+        assert!(!r.choose(dew, &mut science));
+    }
+
+    #[test]
+    fn every_species_has_two_distinct_names() {
+        let names: HashSet<_> = Species::ALL.iter().flat_map(|s| [s.real_name(), s.provisional_name()]).collect();
+        assert_eq!(names.len(), 26);
+    }
+}

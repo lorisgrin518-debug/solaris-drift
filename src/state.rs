@@ -1,6 +1,8 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use crate::research::{Research, Species};
 
 pub use crate::map::{ground_pos, height_at};
 
@@ -39,6 +41,7 @@ pub enum BuildingType {
     Kitchen,
     Medbay,
     Workshop,
+    Lab,
 }
 
 /// Onglets du menu de construction.
@@ -70,7 +73,7 @@ impl BuildCategory {
             Self::Camp => &[Shelter, Campfire, Depot],
             Self::Energy => &[Solar, Battery],
             Self::Supplies => &[Condenser, Farm, Kitchen],
-            Self::Production => &[Workshop, Medbay, Collector],
+            Self::Production => &[Workshop, Lab, Medbay, Collector],
             Self::Defense => &[Wall, Turret, Absorber],
         }
     }
@@ -94,6 +97,7 @@ impl BuildingType {
             Self::Kitchen => "Cuisine",
             Self::Medbay => "Infirmerie",
             Self::Workshop => "Atelier",
+            Self::Lab => "Bureau de recherche",
         }
     }
 
@@ -114,6 +118,7 @@ impl BuildingType {
             Self::Kitchen => "Permet de cuisiner des repas (3W)",
             Self::Medbay => "Soigne les colons blesses (4W)",
             Self::Workshop => "Permet de fabriquer kits, armes, armures (5W)",
+            Self::Lab => "Un colon y etudie especes et projets (bouton Recherche)",
         }
     }
 
@@ -135,6 +140,7 @@ impl BuildingType {
             Self::Kitchen => (12.0, 8.0, 0.0, 0.0),
             Self::Medbay => (16.0, 0.0, 4.0, 0.0),
             Self::Workshop => (18.0, 0.0, 6.0, 0.0),
+            Self::Lab => (14.0, 6.0, 0.0, 0.0),
         }
     }
 
@@ -147,7 +153,7 @@ impl BuildingType {
             Self::Workshop => 100.0,
             Self::Medbay => 95.0,
             Self::Collector | Self::Battery => 90.0,
-            Self::Kitchen => 85.0,
+            Self::Kitchen | Self::Lab => 85.0,
             Self::Condenser => 80.0,
             Self::Solar => 75.0,
             Self::Absorber | Self::Farm => 70.0,
@@ -177,7 +183,7 @@ impl BuildingType {
     pub fn radius(self) -> f32 {
         match self {
             Self::Shelter | Self::Depot | Self::Farm => 2.0,
-            Self::Wall | Self::Workshop | Self::Medbay => 1.7,
+            Self::Wall | Self::Workshop | Self::Medbay | Self::Lab => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
             _ => 1.3,
@@ -231,8 +237,8 @@ pub struct ColonyState {
     pub monoliths_active: u32,
     pub built_count: u32,
     pub harvested_count: u32,
-    pub seen_species: HashSet<String>,
-    pub kills: HashMap<String, u32>,
+    pub research: Research,
+    pub kills: HashMap<Species, u32>,
     pub logs: Vec<String>,
 }
 
@@ -267,7 +273,7 @@ impl Default for ColonyState {
             monoliths_active: 0,
             built_count: 0,
             harvested_count: 0,
-            seen_species: HashSet::new(),
+            research: Research::default(),
             kills: HashMap::new(),
             logs: vec![
                 "Atterrissage force sur Khepri-IV !".into(),
@@ -278,6 +284,18 @@ impl Default for ColonyState {
 }
 
 impl ColonyState {
+    /// Rapporte un échantillon d'une espèce encore inconnue.
+    pub fn collect_sample(&mut self, species: Species) {
+        if self.research.add_sample(species) {
+            self.log(format!("Echantillon : {}. A etudier au Bureau de recherche.", species.provisional_name()));
+        }
+    }
+
+    pub fn record_kill(&mut self, species: Species) {
+        *self.kills.entry(species).or_insert(0) += 1;
+        self.collect_sample(species);
+    }
+
     pub fn log(&mut self, msg: impl Into<String>) {
         let entry = format!("J{} {:02}h | {}", self.day, self.hour as u32, msg.into());
         self.logs.insert(0, entry);
@@ -435,6 +453,7 @@ pub struct Selection {
     pub crafting_open: bool,
     pub crew_open: bool,
     pub crew_tab: CrewTab,
+    pub research_open: bool,
     pub open_category: Option<BuildCategory>,
 }
 

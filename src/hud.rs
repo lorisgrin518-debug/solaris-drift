@@ -103,6 +103,7 @@ enum HudBtn {
     Category(BuildCategory),
     Craft,
     Crew,
+    Research,
     Alert,
     Menu,
 }
@@ -359,6 +360,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                         BuildCategory::ALL.iter().map(|c| (HudBtn::Category(*c), category_icon(*c), c.name())).collect();
                     entries.push((HudBtn::Craft, Icon::Hammer, "Fabriquer"));
                     entries.push((HudBtn::Crew, Icon::Crew, "Equipage"));
+                    entries.push((HudBtn::Research, Icon::Science, "Recherche"));
                     entries.push((HudBtn::Alert, Icon::Siren, "Alerte"));
                     for (btn, icon, label) in entries {
                         bar.spawn((
@@ -769,7 +771,7 @@ fn update_selection_panel(
             if let Ok(rn) = nodes.get(e) {
                 info = format!(
                     "RESSOURCE : {}\nQuantite restante : {:.0}\nMarque pour recolte : {}\n\nAstuce : selectionnez un colon et faites clic droit ici pour recolter immediatement.",
-                    rn.kind.label(), rn.amount, if rn.marked { "Oui" } else { "Non" }
+                    rn.kind.label(&state.research), rn.amount, if rn.marked { "Oui" } else { "Non" }
                 );
                 show_action = Some(if rn.marked { "Annuler recolte" } else { "Marquer recolte" });
             }
@@ -793,9 +795,10 @@ fn update_selection_panel(
         Some(SelectedKind::Animal(e)) => {
             if let Ok(a) = animals.get(e) {
                 info = format!(
-                    "FAUNE PACIFIQUE : {}\nStatut : {}\n\nUn animal apprivoise reste pres de la base et produit des rations en continu.",
-                    a.name,
-                    if a.tamed { "Apprivoise (camp)" } else { "Sauvage" }
+                    "FAUNE PACIFIQUE : {}\nStatut : {}\n\nUn animal apprivoise reste pres de la base et produit des rations en continu.\n{}",
+                    state.research.name_of(a.species),
+                    if a.tamed { "Apprivoise (camp)" } else { "Sauvage" },
+                    if state.research.knows(a.species) { a.species.finding() } else { "Espece inconnue : a apprivoiser puis a etudier au Bureau de recherche." }
                 );
                 if !a.tamed {
                     show_action = Some("Apprivoiser (6 Rations)");
@@ -860,6 +863,7 @@ fn update_build_menu(
             HudBtn::Category(c) => sel.open_category == Some(*c),
             HudBtn::Craft => sel.crafting_open,
             HudBtn::Crew => sel.crew_open,
+            HudBtn::Research => sel.research_open,
             HudBtn::Alert => state.alert,
             HudBtn::Menu => false,
         };
@@ -900,14 +904,18 @@ fn handle_hud_buttons(
                 sel.build_mode = None;
                 sel.open_category = if sel.open_category == Some(c) { None } else { Some(c) };
             }
-            // Les deux fenêtres occupent la même place : ouvrir l'une ferme l'autre
+            // Ces fenêtres occupent la même place : ouvrir l'une ferme les autres
             HudBtn::Craft => {
                 sel.crafting_open = !sel.crafting_open;
-                sel.crew_open = false;
+                (sel.crew_open, sel.research_open) = (false, false);
             }
             HudBtn::Crew => {
                 sel.crew_open = !sel.crew_open;
-                sel.crafting_open = false;
+                (sel.crafting_open, sel.research_open) = (false, false);
+            }
+            HudBtn::Research => {
+                sel.research_open = !sel.research_open;
+                (sel.crafting_open, sel.crew_open) = (false, false);
             }
             HudBtn::Alert => {
                 state.alert = !state.alert;
@@ -1001,7 +1009,9 @@ fn handle_context_actions(
                     if !a.tamed && state.food >= 6.0 {
                         state.food -= 6.0;
                         a.tamed = true;
-                        state.log(format!("{} apprivoise ! Il rejoint le camp.", a.name));
+                        let name = state.research.name_of(a.species);
+                        state.log(format!("{name} apprivoise ! Il rejoint le camp."));
+                        state.collect_sample(a.species);
                     } else if !a.tamed {
                         state.log("Il faut 6 Rations pour apprivoiser cet animal.");
                     }
@@ -1026,7 +1036,7 @@ fn handle_context_actions(
         if let Some(SelectedKind::Colonist(e)) = sel.selected {
             if state.meds > 0 {
                 if let Ok((mut c, _)) = colonists.get_mut(e) {
-                    if c.apply_medkit() {
+                    if c.apply_medkit(state.research.medkit_bonus()) {
                         state.meds -= 1;
                         state.log(format!("{} soigne(e) avec un Kit medical !", c.name));
                     }

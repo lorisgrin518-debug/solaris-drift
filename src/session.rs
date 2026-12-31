@@ -280,7 +280,7 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 5]);
+            c.priorities = Priorities([Priority::Never; 6]);
         }
         for mut n in world.query::<&mut ResourceNode>().iter_mut(world) {
             n.marked = true;
@@ -300,10 +300,10 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 5]);
+            c.priorities = Priorities([Priority::Never; 6]);
         }
         // Teo est incapable de soigner
-        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
+        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
         crew_member(world, "Iris Kalo").injured = true;
         run_hours(&mut app, 4.0);
         assert_eq!(app.world().resource::<ColonyState>().meds, 2);
@@ -328,6 +328,32 @@ mod tests {
         run_hours(&mut app, 10.0);
         let (hour, s) = statuses(&mut app);
         assert!(s.iter().all(|s| !s.contains("Dort") && *s != "Se detend"), "{hour} {s:?}");
+    }
+
+    #[test]
+    fn a_picked_plant_is_studied_at_the_lab() {
+        use crate::research::Species;
+        use crate::world::NodeKind;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut ResourceNode>().iter_mut(world) {
+            n.marked = n.kind == NodeKind::Aloe;
+        }
+        run_hours(&mut app, 8.0);
+        let world = app.world_mut();
+        let st = world.resource::<ColonyState>();
+        assert!(st.research.has_sample(Species::Aloe) && !st.research.knows(Species::Aloe));
+        assert_eq!(st.meds, 2);
+        let left = world.query::<&ResourceNode>().iter(world).filter(|n| n.kind == NodeKind::Aloe).count();
+        assert_eq!(left, 5, "un echantillon suffit : les plantes sont gardees");
+
+        world.spawn((Building::built(crate::state::BuildingType::Lab), Transform::from_xyz(-8.0, 0.0, -8.0)));
+        run_hours(&mut app, 30.0);
+        let st = app.world().resource::<ColonyState>();
+        assert!(st.research.knows(Species::Aloe));
+        assert!(st.science >= crate::research::SPECIES_SCIENCE);
+        assert!(st.meds > 2, "une fois l'usage connu, la cueillette reprend et donne des kits");
     }
 
     /// Sans aucun choix du joueur, aucune carte ne doit provoquer d'assaut les premiers jours.

@@ -4,6 +4,7 @@ use rand::Rng;
 use crate::buildings::{BuildStatus, Building};
 use crate::colonists::Colonist;
 use crate::map::MapLayout;
+use crate::research::Species;
 use crate::session::NewGameSet;
 use crate::state::{
     ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
@@ -36,14 +37,14 @@ pub enum HostileKind {
 }
 
 impl HostileKind {
-    pub fn name(self) -> &'static str {
+    pub fn species(self) -> Species {
         match self {
-            Self::Skitter => "Trotteur cristallin",
-            Self::Spitter => "Cracheur acide",
-            Self::Burrower => "Fouisseur des dunes",
-            Self::Wasp => "Guepe solaire",
-            Self::Brute => "Broyeur des dunes",
-            Self::Golem => "Golem piezo",
+            Self::Skitter => Species::Skitter,
+            Self::Spitter => Species::Spitter,
+            Self::Burrower => Species::Burrower,
+            Self::Wasp => Species::Wasp,
+            Self::Brute => Species::Brute,
+            Self::Golem => Species::Golem,
         }
     }
 }
@@ -59,7 +60,7 @@ pub struct HostileCreature {
 
 #[derive(Component)]
 pub struct PeacefulAnimal {
-    pub name: &'static str,
+    pub species: Species,
     pub tamed: bool,
     pub wander: Vec3,
     pub speed: f32,
@@ -77,17 +78,17 @@ fn spawn_peaceful_herds(
     let tort_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.31, 0.53, 0.47), ..default() });
 
     let herds = [
-        ("Dromacristal", camel_mat.clone(), 2.4, 0.9),
-        ("Dromacristal", camel_mat, 2.4, 0.9),
-        ("Fennec solaire", fennec_mat, 4.8, 0.5),
-        ("Carapace-prisme", tort_mat, 1.3, 0.8),
+        (Species::Dromacristal, camel_mat.clone(), 2.4, 0.9),
+        (Species::Dromacristal, camel_mat, 2.4, 0.9),
+        (Species::Fennec, fennec_mat, 4.8, 0.5),
+        (Species::Carapace, tort_mat, 1.3, 0.8),
     ];
 
-    for ((name, mat, speed, scale), p) in herds.into_iter().zip(layout.herds) {
+    for ((species, mat, speed, scale), p) in herds.into_iter().zip(layout.herds) {
         let pos = ground_pos(p.x, p.y, 0.0);
         commands
             .spawn((
-                PeacefulAnimal { name, tamed: false, wander: pos, speed },
+                PeacefulAnimal { species, tamed: false, wander: pos, speed },
                 Transform::from_translation(pos),
                 Visibility::default(),
             ))
@@ -228,7 +229,6 @@ fn update_resonance_and_raids(
     if let Some((count, label)) = trigger_size {
         for _ in 0..count {
             let kind = pool[rng.gen_range(0..pool.len())];
-            state.seen_species.insert(kind.name().into());
             spawn_hostile(&mut commands, &mut meshes, &mut materials, kind, nest_pos);
         }
         state.log(format!("{label} : {count} creatures sortent du nid !"));
@@ -325,7 +325,7 @@ fn update_turrets(
             .iter_mut()
             .find(|(_, _, htr)| htr.translation.distance(b_tr.translation) < 20.0)
         {
-            h.hp -= 15.0 * e;
+            h.hp -= 15.0 * e * state.research.damage_against(h.kind.species());
             b.turret_cd = 1.25 / e.max(0.35);
             vfx_ev.send(SpawnVfxEvent::Laser {
                 from: b_tr.translation + Vec3::Y * 2.1,
@@ -337,7 +337,7 @@ fn update_turrets(
                 color: Color::srgb(1.0, 0.75, 0.25),
             });
             if h.hp <= 0.0 {
-                *state.kills.entry(h.kind.name().into()).or_insert(0) += 1;
+                state.record_kill(h.kind.species());
                 state.crystal += 2.5;
                 commands.entity(h_ent).despawn_recursive();
             }
@@ -356,7 +356,7 @@ fn update_peaceful(
     for (mut a, mut tr) in &mut q {
         if a.tamed {
             // Les animaux apprivoisés produisent des ressources près du camp
-            state.food += 0.5 * dt / 10.0;
+            state.food += 0.5 * dt / 10.0 * state.research.tamed_yield(a.species);
         }
         if tr.translation.distance(a.wander) < 1.5 {
             let (nx, nz) = if a.tamed {

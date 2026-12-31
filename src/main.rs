@@ -9,6 +9,8 @@ mod icons;
 mod map;
 mod outcome;
 mod props;
+mod research;
+mod research_panel;
 mod schedule;
 mod session;
 mod shaders;
@@ -31,6 +33,7 @@ use fauna::FaunaPlugin;
 use hud::HudPlugin;
 use map::MapCode;
 use outcome::OutcomePlugin;
+use research_panel::ResearchPanelPlugin;
 use schedule::SchedulePlugin;
 use session::SessionPlugin;
 use shaders::ShadersPlugin;
@@ -76,8 +79,7 @@ fn main() {
             CameraPlugin,
             UiPlugin,
             HudPlugin,
-            CrewPanelPlugin,
-            SchedulePlugin,
+            (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin),
             UiExtrasPlugin,
         ))
         .run();
