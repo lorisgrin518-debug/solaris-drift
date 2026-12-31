@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use crate::buildings::{Building, FallingDebris};
 use crate::colonists::Colonist;
 use crate::fauna::{Carcass, HostileCreature, PeacefulAnimal};
+use crate::meteors::{Meteor, ZoneMark};
 use crate::monsters::AcidGlob;
 use crate::state::{ActiveDilemma, AppScreen, ColonyState, Selection};
 use crate::hud::CrewUi;
@@ -63,6 +64,8 @@ type GameEntityFilter = Or<(
     With<AlienNest>,
     With<Monolith>,
     With<VfxItem>,
+    With<Meteor>,
+    With<ZoneMark>,
     With<CrewUi>,
 )>;
 
@@ -119,7 +122,7 @@ mod tests {
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
             .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin))
-            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin, crate::nav::NavPlugin, crate::heatwave::HeatWavePlugin));
+            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin, crate::nav::NavPlugin, crate::heatwave::HeatWavePlugin, crate::meteors::MeteorsPlugin));
         app.update();
         app
     }
@@ -485,7 +488,8 @@ mod tests {
         }
         world.spawn((Building::built(BuildingType::Kitchen), Transform::from_xyz(9.0, 0.0, 9.0)));
         world.spawn((Building::built(BuildingType::Battery), Transform::from_xyz(12.0, 0.0, 9.0)));
-        // Sans nid, pas d'assaut de palier : on ne juge ici que les vivres
+        // Ni nid ni météorites : on ne juge ici que les vivres
+        world.resource_mut::<ColonyState>().meteors = crate::meteors::Meteors::aimed(500.0, Vec2::splat(90.0));
         for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
             n.alive = false;
         }
@@ -916,6 +920,76 @@ mod tests {
         assert!(world.resource::<ColonyState>().logs.iter().any(|l| l.contains("Coup de chaleur")));
     }
 
+    #[test]
+    fn meteors_hit_what_is_left_in_the_circle_and_leave_chunks() {
+        use crate::meteors::{Fallen, Meteors};
+        use crate::state::BuildingType;
+        let mut app = before_the_heat(500.0);
+        app.world_mut().resource_mut::<ColonyState>().meteors = Meteors::aimed(1.0, Vec2::ZERO);
+        for x in [-6.0, -3.0, 3.0, 6.0] {
+            for z in [-7.0, 7.0] {
+                app.world_mut().spawn((Building::built(BuildingType::Depot), Transform::from_xyz(x, 0.0, z)));
+            }
+        }
+        let nodes = count::<ResourceNode>(&mut app);
+        let mut fled = false;
+        for _ in 0..50 {
+            calm_hours(&mut app, 0);
+            run_hours(&mut app, 0.08);
+            let world = app.world_mut();
+            let falling = world.query::<&Meteor>().iter(world).count() > 0;
+            for (c, t) in world.query::<(&Colonist, &Transform)>().iter(world) {
+                fled |= c.status == "S'abrite";
+                assert!(!falling || t.translation.xz().length() > 11.0, "{} est reste dessous", c.name);
+            }
+        }
+        let world = app.world_mut();
+        assert!(fled && world.query::<&Colonist>().iter(world).all(|c| c.health > 99.0));
+        assert!(world.query::<&Building>().iter(world).any(|b| b.hp < b.max_hp));
+        assert!(world.query::<&Meteor>().iter(world).count() == 0 && world.query::<&ZoneMark>().iter(world).count() == 0);
+        assert_eq!(world.resource::<ColonyState>().meteors.label(), None);
+        let chunks = world.query_filtered::<&ResourceNode, With<Fallen>>().iter(world).count();
+        assert!(chunks >= 2 && count::<ResourceNode>(&mut app) > nodes - 5, "{chunks}");
+    }
+
+    #[test]
+    fn fallen_chunks_and_the_marked_circle_survive_a_reload() {
+        use crate::meteors::{spawn_chunk, Fallen, Meteors};
+        use crate::world::{NodeKind, SharedMaterials};
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = std::env::temp_dir().join(format!("solaris-meteors-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("partie.json");
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        go_to(&mut app, AppScreen::Playing);
+        app.world_mut().resource_mut::<ColonyState>().meteors = Meteors::aimed(3.0, Vec2::new(60.0, 60.0));
+        app.world_mut()
+            .run_system_once(|mut c: Commands, shared: Res<SharedMaterials>| {
+                spawn_chunk(&mut c, &shared, NodeKind::Crystal, Vec2::new(61.0, 58.0), 5.0, false);
+                spawn_chunk(&mut c, &shared, NodeKind::Scrap, Vec2::new(63.0, 58.0), 8.0, true);
+            })
+            .unwrap();
+        app.update();
+        go_to(&mut app, AppScreen::Paused);
+        drop(app);
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        app.world_mut()
+            .run_system_once(|file: Res<SaveFile>, mut pending: ResMut<PendingLoad>, mut map: ResMut<MapCode>, mut session: ResMut<GameSession>| {
+                pending.request(file.read().unwrap().unwrap(), &mut map, &mut session);
+            })
+            .unwrap();
+        go_to(&mut app, AppScreen::Playing);
+        app.update();
+        let world = app.world_mut();
+        let mut found: Vec<_> = world.query_filtered::<(&ResourceNode, &Transform), With<Fallen>>().iter(world).map(|(n, t)| (t.translation.x, n.kind, n.amount, n.marked)).collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(found, [(61.0, NodeKind::Crystal, 5.0, false), (63.0, NodeKind::Scrap, 8.0, true)]);
+        assert_eq!(world.query::<&ZoneMark>().iter(world).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Entoure le camp d'une clôture carrée, avec un portail au sud.
     fn fence_in(app: &mut App) {
         use crate::buildings::BARRIER_HALF;
@@ -1054,8 +1128,9 @@ mod tests {
         for b in old["buildings"].as_array_mut().unwrap() {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
+        old.as_object_mut().unwrap().remove("fallen").unwrap();
         // Et d'avant le Réveil
-        for key in ["life", "life_stage", "attack", "heat_wave", "orders", "regrow_timer", "tech_tree", "goods", "wrecks"] {
+        for key in ["life", "life_stage", "attack", "heat_wave", "meteors", "orders", "regrow_timer", "tech_tree", "goods", "wrecks"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();
@@ -1111,7 +1186,7 @@ mod tests {
         world.send_event(DamageBuildingEvent { target: solar, amount: 500.0, from: Vec3::ZERO });
         world.send_event(TriggerRaidEvent { size: 3, label: "TEST".into() });
         run_hours(&mut app, 0.5);
-        app.world_mut().resource_mut::<ActiveDilemma>().current = Some(DILEMMAS[2].clone());
+        app.world_mut().resource_mut::<ActiveDilemma>().current = Some(DILEMMAS[1].clone());
         go_to(&mut app, AppScreen::Paused);
         let before = saved_json(&path);
         assert_eq!(before["crew"].as_array().unwrap().len(), 4);

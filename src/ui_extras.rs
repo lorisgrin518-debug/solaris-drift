@@ -263,17 +263,6 @@ fn handle_dilemma_buttons(
             Interaction::Pressed => {
                 if let Some(d) = dilemma.current.take() {
                     match (d.id, pick) {
-                        (0, DilemmaPick::A) => {
-                            state.crystal += 22.0;
-                            state.scrap += 12.0;
-                            state.resonance = (state.resonance + 18.0).min(100.0);
-                            state.log("Meteorites recoltees : +22 Cristal, +12 Ferraille.");
-                        }
-                        (0, DilemmaPick::B) => {
-                            state.resonance = (state.resonance - 10.0).max(0.0);
-                            state.food += 10.0;
-                            state.log("Camp abrite : moins de bruit, +10 Rations.");
-                        }
                         (1, DilemmaPick::A) => {
                             state.scrap += 25.0;
                             state.meds += 2;

@@ -7,6 +7,7 @@ use crate::food::Pantry;
 use crate::armory::Orders;
 use crate::attacks::NextAttack;
 use crate::heatwave::HeatWave;
+use crate::meteors::Meteors;
 use crate::industry::Goods;
 use crate::research::{Research, Species, Tech, Topic};
 
@@ -297,6 +298,8 @@ pub struct ColonyState {
     #[serde(default)]
     pub heat_wave: HeatWave,
     #[serde(default)]
+    pub meteors: Meteors,
+    #[serde(default)]
     pub regrow_timer: f32,
     pub alert: bool,
     pub scrap: f32,
@@ -354,6 +357,7 @@ impl Default for ColonyState {
             tech_tree: true,
             attack: NextAttack::default(),
             heat_wave: HeatWave::default(),
+            meteors: Meteors::default(),
             regrow_timer: 0.0,
             alert: false,
             scrap: 55.0,
@@ -539,14 +543,7 @@ pub struct ActiveDilemma {
     pub next_index: usize,
 }
 
-pub const DILEMMAS: [DilemmaChoice; 4] = [
-    DilemmaChoice {
-        id: 0,
-        title: "PLUIE DE METEORITES CRISTALLINES",
-        desc: "Des fragments de cristal tombent a proximite du camp. Leurs vibrations attirent la faune locale.",
-        option_a: "Recuperer les eclats (+22 Cristal, +12 Ferr., mais beaucoup de bruit)",
-        option_b: "Mettre le camp a l'abri (moins de bruit, +10 Rations)",
-    },
+pub const DILEMMAS: [DilemmaChoice; 3] = [
     DilemmaChoice {
         id: 1,
         title: "CAPSULE DE SECOURS ORBITALE",
@@ -623,4 +620,7 @@ pub enum SpawnVfxEvent {
     Spark { pos: Vec3, color: Color },
     Arrow { from: Vec3, to: Vec3 },
     MovePing { pos: Vec3 },
+    /// Traînée de feu d'une météorite, puis son impact.
+    Trail { pos: Vec3 },
+    Impact { pos: Vec3 },
 }

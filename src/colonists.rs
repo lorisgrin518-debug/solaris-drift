@@ -830,6 +830,15 @@ fn update_colonists(
             .min_by(|a, b| a.0.distance(here).total_cmp(&b.0.distance(here)));
         let (foe, loose) = (foe.map(|f| f.0), foe.is_some_and(|f| f.1));
 
+        // Météorites : quitter la zone, puis attendre à côté que la pluie passe
+        if let Some(refuge) = state.meteors.refuge(here).filter(|_| available && foe.is_none()) {
+            c.status = "S'abrite";
+            c.set_job(None);
+            c.resting = false;
+            move_toward(&mut tr, refuge, 4.2 * spd_mult * dt, &mut c, &nav);
+            continue;
+        }
+
         // Repas : à table si possible, sur place si la faim presse
         if c.food < 30.0 && has_food(&state) {
             let table = nearest_of(&tables, tr.translation).filter(|_| available && foe.is_none() && c.food > 12.0);

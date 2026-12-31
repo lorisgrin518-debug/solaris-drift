@@ -1,3 +1,4 @@
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use rand::Rng;
 
@@ -29,6 +30,8 @@ enum VfxKind {
     Spark,
     Arrow,
     MovePing,
+    Flame,
+    Dust,
 }
 
 fn spawn_vfx_system(
@@ -36,6 +39,7 @@ fn spawn_vfx_system(
     mut ev: EventReader<SpawnVfxEvent>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut trail: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
 ) {
     let mut rng = rand::thread_rng();
     for &e in ev.read() {
@@ -92,6 +96,40 @@ fn spawn_vfx_system(
                     ));
                 }
             }
+            SpawnVfxEvent::Trail { pos } => {
+                let (mesh, mat) = trail
+                    .get_or_insert_with(|| {
+                        let glow = StandardMaterial { base_color: Color::linear_rgba(2.6, 0.85, 0.16, 0.5), alpha_mode: AlphaMode::Add, unlit: true, fog_enabled: false, ..default() };
+                        (meshes.add(Sphere::new(0.75)), materials.add(glow))
+                    })
+                    .clone();
+                commands.spawn((
+                    VfxItem { life: 0.5, max_life: 0.5, vel: Vec3::ZERO, kind: VfxKind::Flame },
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    NotShadowCaster,
+                    Transform::from_translation(pos),
+                ));
+            }
+            SpawnVfxEvent::Impact { pos } => {
+                let (cube, puff) = (meshes.add(Cuboid::new(0.26, 0.26, 0.26)), meshes.add(Sphere::new(0.5)));
+                let ember = materials.add(StandardMaterial { base_color: Color::linear_rgb(4.0, 1.3, 0.2), unlit: true, fog_enabled: false, ..default() });
+                let sand = materials.add(StandardMaterial { base_color: Color::srgba(0.80, 0.62, 0.42, 0.20), alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() });
+                for i in 0..44 {
+                    let out = Vec2::from_angle(rng.gen_range(0.0..std::f32::consts::TAU));
+                    let (speed, up) = (rng.gen_range(2.0..8.0), rng.gen_range(3.0..9.0));
+                    let dust = i % 2 == 0;
+                    let life = if dust { rng.gen_range(0.7..1.3) } else { rng.gen_range(0.5..0.9) };
+                    let vel = if dust { Vec3::new(out.x * speed * 0.55, up * 0.45, out.y * speed * 0.55) } else { Vec3::new(out.x * speed, up, out.y * speed) };
+                    commands.spawn((
+                        VfxItem { life, max_life: life, vel, kind: if dust { VfxKind::Dust } else { VfxKind::Spark } },
+                        Mesh3d(if dust { puff.clone() } else { cube.clone() }),
+                        MeshMaterial3d(if dust { sand.clone() } else { ember.clone() }),
+                        NotShadowCaster,
+                        Transform::from_translation(pos + Vec3::Y * 0.4),
+                    ));
+                }
+            }
             SpawnVfxEvent::MovePing { pos } => {
                 let mat = materials.add(StandardMaterial {
                     base_color: Color::srgba(0.18, 0.95, 0.96, 0.85),
@@ -134,6 +172,11 @@ fn update_vfx_items(
                 item.vel.y -= 13.0 * dt;
                 tr.translation += item.vel * dt;
                 tr.scale = Vec3::splat(t);
+            }
+            VfxKind::Flame => tr.scale = Vec3::splat(t),
+            VfxKind::Dust => {
+                tr.translation += item.vel * dt;
+                tr.scale = Vec3::splat(0.2 + 1.3 * (t * std::f32::consts::PI).sin());
             }
             VfxKind::MovePing => {
                 let s = 0.55 + (1.0 - t) * 1.45;

@@ -16,7 +16,8 @@ use crate::map::MapCode;
 use crate::research::Species;
 use crate::session::{GameSession, NewGameSet};
 use crate::state::{height_at, ActiveDilemma, AppScreen, ColonyState, DILEMMAS};
-use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
+use crate::meteors::{spawn_chunk, Fallen};
+use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode, SharedMaterials};
 
 pub struct SavePlugin;
 
@@ -135,6 +136,9 @@ pub struct SaveGame {
     buildings: Vec<SavedBuilding>,
     /// Position, quantité restante, marqué pour récolte.
     nodes: Vec<([f32; 2], f32, bool)>,
+    /// Morceaux de météorites : cristal ou ferraille, puis comme les autres gisements.
+    #[serde(default)]
+    fallen: Vec<(bool, [f32; 2], f32, bool)>,
     nests: Vec<([f32; 2], AlienNest)>,
     /// Nom, avancement, actif, marqué.
     monoliths: Vec<(String, f32, bool, bool)>,
@@ -197,7 +201,8 @@ struct Snapshot<'w, 's> {
     crew: Query<'w, 's, (Entity, &'static Colonist, &'static Transform)>,
     buildings: Query<'w, 's, (Entity, &'static Building, &'static Transform, Option<&'static Field>, Option<&'static Children>)>,
     parts: Query<'w, 's, &'static BuildingPart>,
-    nodes: Query<'w, 's, (&'static ResourceNode, &'static Transform)>,
+    nodes: Query<'w, 's, (&'static ResourceNode, &'static Transform), Without<Fallen>>,
+    fallen: Query<'w, 's, (&'static ResourceNode, &'static Transform), With<Fallen>>,
     nests: Query<'w, 's, (&'static AlienNest, &'static Transform)>,
     monoliths: Query<'w, 's, &'static Monolith>,
     animals: Query<'w, 's, (&'static PeacefulAnimal, &'static Transform)>,
@@ -245,6 +250,7 @@ impl Snapshot<'_, '_> {
                 })
                 .collect(),
             nodes: self.nodes.iter().map(|(n, t)| (flat(t), n.amount, n.marked)).collect(),
+            fallen: self.fallen.iter().map(|(n, t)| (n.kind == NodeKind::Crystal, flat(t), n.amount, n.marked)).collect(),
             nests: self.nests.iter().map(|(n, t)| (flat(t), n.clone())).collect(),
             monoliths: self.monoliths.iter().map(|m| (m.name.into(), m.progress, m.active, m.marked)).collect(),
             animals: self
@@ -383,6 +389,11 @@ fn restore_game(
         let pos = Vec3::from_array(pos);
         let e = spawn_hostile(&mut commands, kind, pos);
         commands.entity(e).insert(Transform::from_translation(pos)).entry::<HostileCreature>().and_modify(move |mut h| h.hp = hp);
+    }
+
+    for (crystal, at, amount, marked) in save.fallen {
+        let kind = if crystal { NodeKind::Crystal } else { NodeKind::Scrap };
+        spawn_chunk(&mut commands, &shared, kind, Vec2::from_array(at), amount, marked);
     }
 
     // Le code de la carte redonne les mêmes lieux : seul leur état change
