@@ -244,10 +244,50 @@ mod tests {
 
         run_hours(&mut app, 12.0);
         assert_eq!(screen(&app), AppScreen::Playing, "la mort ne doit pas etre immediate");
-        run_hours(&mut app, 48.0);
+        // L'oasis sauve de la soif, pas de la faim
+        run_hours(&mut app, 84.0);
         assert_eq!(screen(&app), AppScreen::Ended);
         assert_eq!(*app.world().resource::<Outcome>(), Outcome::Defeat);
         assert!(!app.world().resource::<GameSession>().started);
+    }
+
+    #[test]
+    fn with_an_empty_tank_the_crew_drinks_from_the_wild() {
+        use crate::world::NodeKind;
+        let mut app = before_the_heat(500.0);
+        let mut said = String::new();
+        for h in 0..60 {
+            let world = app.world_mut();
+            let mut s = world.resource_mut::<ColonyState>();
+            (s.water, s.food) = (0.0, 100.0);
+            s.meteors = crate::meteors::Meteors::aimed(500.0, Vec2::ZERO);
+            // Même en crise, on boit
+            if h == 0 { crew_member(world, "Teo Marsh").morale = 1.0; }
+            calm_hours(&mut app, 1);
+            said += &app.world().resource::<ColonyState>().logs.join("|");
+            let world = app.world_mut();
+            for c in world.query::<&Colonist>().iter(world) {
+                assert!(c.water > 0.0 && c.health > 90.0, "{} eau {} sante {} ({})", c.name, c.water, c.health, c.status);
+            }
+        }
+        assert!(said.contains("a bu a l'oasis"));
+
+        // Un cactus tout proche évite le trajet ; une gourde inconnue ne se boit pas
+        let world = app.world_mut();
+        for e in world.query_filtered::<Entity, With<ResourceNode>>().iter(world).collect::<Vec<_>>() {
+            world.entity_mut(e).despawn_recursive();
+        }
+        let here = Vec3::new(-20.0, 0.0, -20.0);
+        let [gourd, cactus] = [(NodeKind::Gourd, 0.0), (NodeKind::Cactus, 3.0)].map(|(kind, x)| {
+            world.spawn((ResourceNode { kind, amount: 20.0, marked: false }, Transform::from_translation(here + Vec3::X * x))).id()
+        });
+        world.resource_mut::<ColonyState>().water = 0.0;
+        let (mut c, mut t) = world.query::<(&mut Colonist, &mut Transform)>().iter_mut(world).next().unwrap();
+        c.water = 9.0;
+        t.translation = here;
+        run_hours(&mut app, 1.5);
+        let left = |e: Entity| app.world().get::<ResourceNode>(e).unwrap().amount;
+        assert_eq!((left(gourd), left(cactus)), (20.0, 15.0));
     }
 
     #[test]
@@ -1244,12 +1284,21 @@ mod tests {
     #[test]
     fn a_comfortable_camp_makes_a_happier_crew() {
         use crate::state::BuildingType::{Leisure, Room, Table};
-        let mut app = headless_game();
-        go_to(&mut app, AppScreen::Playing);
+        let mut app = before_the_heat(500.0);
+        app.world_mut().resource_mut::<ColonyState>().meteors = crate::meteors::Meteors::aimed(500.0, Vec2::ZERO);
         for (kind, x, z) in [(Room, -9.0, 8.0), (Room, -5.0, 8.0), (Room, -1.0, 8.0), (Room, 3.0, 8.0), (Table, 7.0, 7.0), (Leisure, 8.0, -2.0)] {
             app.world_mut().spawn((Building::built(kind), Transform::from_xyz(x, 0.0, z)));
         }
-        run_hours(&mut app, 96.0);
+        run_hours(&mut app, 72.0);
+        // Toute la dernière journée : un seul repas pris debout ne doit pas fausser le constat
+        let mut enjoyed = std::collections::HashSet::new();
+        for _ in 0..24 {
+            run_hours(&mut app, 1.0);
+            let world = app.world_mut();
+            for c in world.query::<&Colonist>().iter(world) {
+                enjoyed.extend(c.causes().iter().map(|(l, _)| (c.name, *l)));
+            }
+        }
         let world = app.world_mut();
         let mut rooms: Vec<_> = world.query::<&Colonist>().iter(world).filter_map(|c| c.room).collect();
         rooms.sort();
@@ -1258,8 +1307,7 @@ mod tests {
         for c in world.query::<&Colonist>().iter(world) {
             println!("CONFORT J+4 {} moral {:.0} {:?}", c.name, c.morale, c.causes());
             assert!(c.morale > 60.0);
-            let labels: Vec<_> = c.causes().iter().map(|(l, _)| *l).collect();
-            assert!(["Sa propre chambre", "Repas a table", "S'est bien amuse"].iter().all(|l| labels.contains(l)), "{} {labels:?}", c.name);
+            assert!(["Sa propre chambre", "Repas a table", "S'est bien amuse"].iter().all(|l| enjoyed.contains(&(c.name, *l))), "{} {enjoyed:?}", c.name);
         }
     }
 

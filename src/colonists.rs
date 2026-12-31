@@ -579,6 +579,28 @@ const BASE_WATCH: f32 = 24.0;
 /// Distance à laquelle un colon isolé réagit pour lui-même.
 const SELF_WATCH: f32 = 15.0;
 const FLEE_WITHIN: f32 = 12.0;
+/// Eau prise dans la réserve à chaque fois qu'un colon boit, et ce qu'elle lui rend.
+const DRINK: f32 = 4.0;
+const DRINK_GIVES: f32 = 60.0;
+const THIRSTY: f32 = 30.0;
+/// En dessous, boire passe avant les ordres et la défense.
+const PARCHED: f32 = 10.0;
+/// Distance au centre de l'oasis où l'on s'agenouille pour boire.
+const SHORE: f32 = 7.9;
+/// Une plante doit être nettement plus près que l'oasis pour qu'on l'entame.
+const SPARE_PLANTS: f32 = 6.0;
+
+/// Point d'eau naturel le plus proche : la rive de l'oasis, ou une plante (avec son entité).
+fn wild_water(here: Vec3, plants: impl Iterator<Item = (Entity, Vec3)>, open: impl Fn(Vec3) -> bool) -> Option<(Option<Entity>, Vec3)> {
+    let lake = crate::map::oasis();
+    let shore = lake + (here.xz() - lake).try_normalize().unwrap_or(Vec2::X) * SHORE;
+    plants
+        .map(|(e, p)| (Some(e), p, p.distance(here) + SPARE_PLANTS))
+        .chain([(None, ground_pos(shore.x, shore.y, 0.0), here.xz().distance(shore))])
+        .filter(|(_, p, _)| open(*p))
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(e, p, _)| (e, p))
+}
 
 fn update_colonists(
     mut commands: Commands,
@@ -745,9 +767,9 @@ fn update_colonists(
         c.water = (c.water - 3.6 * heat * mods.thirst * hours).max(0.0);
         c.food = (c.food - 2.6 * mods.hunger * hours).max(0.0);
 
-        if c.water < 30.0 && state.water >= 4.0 {
-            state.water -= 4.0;
-            c.water = (c.water + 60.0).min(100.0);
+        if c.water < THIRSTY && state.water >= DRINK {
+            state.water -= DRINK;
+            c.water = (c.water + DRINK_GIVES).min(100.0);
         }
         let shaded = shades.iter().any(|p| p.with_y(0.0).distance(tr.translation.with_y(0.0)) < 3.5);
         if c.bake(hours, scorching && !shaded) {
@@ -770,6 +792,46 @@ fn update_colonists(
             Some(MoodEvent::Breaks) => state.log(format!("CRISE : {} {} !", c.name, temper.announce())),
             Some(MoodEvent::Recovers) => state.log(format!("{} se calme et reprend le travail.", c.name)),
             None => {}
+        }
+
+        // Réserve vide : boire à l'oasis ou à une plante, même en crise ; l'ordre en cours reprend ensuite
+        let here = tr.translation;
+        let calm = available && !foes.iter().any(|(_, at_the_gates, _)| *at_the_gates);
+        let exposed = foes.iter().any(|(p, _, _)| p.distance(here) < FLEE_WITHIN) || state.meteors.refuge(here).is_some();
+        if state.water < DRINK && c.water < if calm { THIRSTY } else { PARCHED } && !exposed {
+            let plants = nodes.iter().filter(|(_, n, _)| n.amount > 0.0 && n.kind.juice(&state.research) > 0.0).map(|(e, _, t)| (e, t.translation));
+            if let Some((plant, spot)) = wild_water(here, plants, |p| state.meteors.refuge(p).is_none()) {
+                c.set_job(None);
+                c.resting = false;
+                if spot.xz().distance(here.xz()) > if plant.is_some() { 2.2 } else { 0.5 } {
+                    c.status = "Va boire";
+                    c.work_timer = 0.0;
+                    move_toward(&mut tr, spot, 3.6 * spd_mult * dt, &mut c, &nav);
+                    continue;
+                }
+                c.status = "Boit";
+                c.work_timer += dt;
+                c.progress = c.work_timer / 3.5;
+                if c.work_timer < 3.5 { continue; }
+                c.work_timer = 0.0;
+                let from = match plant.and_then(|p| nodes.get_mut(p).ok()) {
+                    Some((e, mut n, _)) => {
+                        let take = n.amount.min(5.0);
+                        n.amount -= take;
+                        c.water = (c.water + take * n.kind.juice(&state.research) / DRINK * DRINK_GIVES).min(100.0);
+                        if n.amount <= 0.0 {
+                            commands.entity(e).despawn_recursive();
+                        }
+                        if n.kind == NodeKind::Cactus { "a un cactus" } else { "a une gourde" }
+                    }
+                    None => {
+                        c.water = 100.0;
+                        "a l'oasis"
+                    }
+                };
+                state.log(format!("Reserve d'eau vide : {} a bu {from}.", c.name));
+                continue;
+            }
         }
 
         // Un colon en crise n'écoute plus personne

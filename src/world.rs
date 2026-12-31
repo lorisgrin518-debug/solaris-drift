@@ -87,6 +87,15 @@ impl NodeKind {
         .into()
     }
 
+    /// Eau tirée d'une unité de cette plante ; une gourde inconnue ne se boit pas.
+    pub fn juice(self, research: &Research) -> f32 {
+        match self {
+            Self::Cactus => 0.6,
+            Self::Gourd if research.knows(Species::Gourd) => 1.4,
+            _ => 0.0,
+        }
+    }
+
     pub fn is_plant(self) -> bool {
         !matches!(self, Self::Scrap | Self::Stone | Self::Crystal)
     }

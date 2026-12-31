@@ -28,6 +28,7 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour choisir les plats à garder en stock (cuisinés par un colon), fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie (la Cuisine et l'Atelier doivent être construits et alimentés).
 - **Portail** : les colons contournent clôtures et murs et passent par le portail, qui s'ouvre devant eux ; pendant une attaque, ils se battent à l'abri derrière la clôture.
 - **Attaques des nids** : la première arrive le 3e jour, puis une tous les deux jours environ, de plus en plus grosses et variées, annoncées 6 h à l'avance. Un camp bruyant les fait venir plus vite ; sans nid actif, elles cessent.
+- **Eau sauvage** : réserve vide, les colons assoiffés vont boire à l'oasis, à un cactus ou à une gourde déjà étudiée.
 - **Vagues de chaleur** : annoncées 12 h à l'avance, elles assoiffent et fatiguent les colons au soleil, qui font des pauses à l'ombre ; les champs boivent la réserve d'eau et sèchent si elle manque.
 - **Pluies de météorites** : la zone visée est marquée au sol 4 h à l'avance ; les roches abîment ce qui s'y trouve et laissent de la ferraille et du cristal à ramasser.
 - **Désert qui verdit** : simple décor, la verdure gagne la vallée quand la colonie cultive et condense de l'eau. Les plantes cueillies repoussent.

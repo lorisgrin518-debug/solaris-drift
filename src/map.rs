@@ -275,6 +275,11 @@ pub fn set_relief(relief: Relief) {
     }
 }
 
+/// Centre de l'oasis de la carte en cours.
+pub fn oasis() -> Vec2 {
+    RELIEF.read().unwrap().oasis
+}
+
 pub fn height_at(x: f32, z: f32) -> f32 {
     RELIEF.read().unwrap().height(Vec2::new(x, z))
 }
