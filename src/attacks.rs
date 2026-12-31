@@ -22,7 +22,7 @@ pub const WARNING_HOURS: f32 = 6.0;
 /// Un camp bruyant fait venir la prochaine attaque plus vite.
 const NOISY: f32 = 60.0;
 const NOISY_HASTE: f32 = 1.5;
-const MOST_CREATURES: usize = 24;
+const MOST_CREATURES: usize = 18;
 
 /// Compte à rebours de la prochaine attaque.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -64,7 +64,7 @@ const FORCES: [(HostileKind, u32, f32); 6] = [
 
 fn strength(day: u32) -> f32 {
     let day = day as f32;
-    6.0 * day + 0.45 * day * day
+    6.5 * day + 0.28 * day * day
 }
 
 fn pick(day: u32, budget: f32, rng: &mut impl Rng) -> Option<(HostileKind, f32)> {

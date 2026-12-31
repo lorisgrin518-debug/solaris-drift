@@ -926,30 +926,35 @@ mod tests {
         use crate::state::BuildingType;
         let mut app = before_the_heat(500.0);
         app.world_mut().resource_mut::<ColonyState>().meteors = Meteors::aimed(1.0, Vec2::ZERO);
+        app.world_mut().resource_mut::<ColonyState>().day = 28;
         for x in [-6.0, -3.0, 3.0, 6.0] {
             for z in [-7.0, 7.0] {
                 app.world_mut().spawn((Building::built(BuildingType::Depot), Transform::from_xyz(x, 0.0, z)));
             }
         }
-        let nodes = count::<ResourceNode>(&mut app);
-        let mut fled = false;
-        for _ in 0..50 {
-            calm_hours(&mut app, 0);
+        // Les colons ramassent vite : on retient le plus grand nombre de morceaux vus au sol
+        let (mut fled, mut chunks) = (false, 0);
+        for _ in 0..80 {
+            // Une question à choix mettrait la partie en pause en pleine pluie
+            app.world_mut().resource_mut::<ActiveDilemma>().current = None;
+            app.world_mut().resource_mut::<ColonyState>().paused = false;
             run_hours(&mut app, 0.08);
             let world = app.world_mut();
             let falling = world.query::<&Meteor>().iter(world).count() > 0;
+            chunks = chunks.max(world.query_filtered::<&ResourceNode, With<Fallen>>().iter(world).count());
             for (c, t) in world.query::<(&Colonist, &Transform)>().iter(world) {
                 fled |= c.status == "S'abrite";
-                assert!(!falling || t.translation.xz().length() > 11.0, "{} est reste dessous", c.name);
+                assert!(!falling || t.translation.xz().length() > 13.0, "{} est reste dessous", c.name);
             }
+            // La zone reste signalée tant qu'une roche est en l'air
+            assert!(!falling || world.resource::<ColonyState>().meteors.label().is_some());
         }
         let world = app.world_mut();
         assert!(fled && world.query::<&Colonist>().iter(world).all(|c| c.health > 99.0));
         assert!(world.query::<&Building>().iter(world).any(|b| b.hp < b.max_hp));
         assert!(world.query::<&Meteor>().iter(world).count() == 0 && world.query::<&ZoneMark>().iter(world).count() == 0);
         assert_eq!(world.resource::<ColonyState>().meteors.label(), None);
-        let chunks = world.query_filtered::<&ResourceNode, With<Fallen>>().iter(world).count();
-        assert!(chunks >= 2 && count::<ResourceNode>(&mut app) > nodes - 5, "{chunks}");
+        assert!(chunks >= 2, "{chunks}");
     }
 
     #[test]

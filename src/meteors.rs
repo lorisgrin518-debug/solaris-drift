@@ -26,7 +26,7 @@ const FIRST_SHOWER: f32 = 86.0;
 const BETWEEN_SHOWERS: std::ops::Range<f32> = 90.0..150.0;
 const WARNING_HOURS: f32 = 4.0;
 /// Rayon de la zone touchée, et distance du camp à laquelle elle tombe.
-const ZONE: f32 = 11.0;
+const ZONE: f32 = 13.0;
 const FROM_CAMP: std::ops::Range<f32> = 5.0..24.0;
 const MOST_ROCKS: u32 = 24;
 /// Heures entre deux roches.
@@ -39,6 +39,8 @@ const FALL_SECONDS: f32 = 2.4;
 /// D'où viennent les roches, par rapport au point d'impact.
 const SKY: Vec3 = Vec3::new(-34.0, 40.0, -26.0);
 const CHUNK: f32 = 8.0;
+/// Attente après la dernière roche, un peu plus longue que sa chute.
+const LAST_FALL: f32 = FALL_SECONDS / 10.0 + 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meteors {
@@ -46,7 +48,7 @@ pub struct Meteors {
     hours: f32,
     /// Centre de la zone visée, une fois la pluie annoncée.
     zone: Option<[f32; 2]>,
-    /// Roches encore à tomber.
+    /// Roches encore à tomber, plus un temps d'attente pour que la dernière touche le sol.
     left: u32,
 }
 
@@ -108,10 +110,16 @@ fn schedule(mut commands: Commands, time: Res<Time>, mut state: ResMut<ColonySta
         }
         Some(zone) if next.hours <= 0.0 => {
             if next.left == 0 {
-                next.left = (10 + state.day / 2).min(MOST_ROCKS);
+                next.left = (10 + state.day / 2).min(MOST_ROCKS) + 1;
                 state.log("Les METEORITES tombent !");
             }
-            let at = Vec2::from_array(zone) + Vec2::from_angle(rng.gen_range(0.0..TAU)) * ZONE * rng.gen::<f32>().sqrt();
+            if next.left == 1 {
+                state.meteors = Meteors { hours: rng.gen_range(BETWEEN_SHOWERS), zone: None, left: 0 };
+                state.log("La pluie de meteorites est finie : ramassez les morceaux et reparez les degats.");
+                return;
+            }
+            // Le souffle ne dépasse jamais le cercle : dehors, on est vraiment à l'abri
+            let at = Vec2::from_array(zone) + Vec2::from_angle(rng.gen_range(0.0..TAU)) * (ZONE - BLAST) * rng.gen::<f32>().sqrt();
             let target = ground_pos(at.x, at.y, 0.0);
             commands
                 .spawn((Meteor { target, left: FALL_SECONDS }, Transform::from_translation(target + SKY), Visibility::default()))
@@ -121,11 +129,7 @@ fn schedule(mut commands: Commands, time: Res<Time>, mut state: ResMut<ColonySta
                     }
                 });
             next.left -= 1;
-            next.hours = rng.gen_range(PACE);
-            if next.left == 0 {
-                next = Meteors { hours: rng.gen_range(BETWEEN_SHOWERS), zone: None, left: 0 };
-                state.log("La pluie de meteorites est finie : ramassez les morceaux et reparez les degats.");
-            }
+            next.hours = if next.left == 1 { LAST_FALL } else { rng.gen_range(PACE) };
         }
         _ => {}
     }
