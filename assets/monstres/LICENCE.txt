@@ -1,0 +1,23 @@
+Creatures hostiles de Solaris Drift - modeles d'origine et licences
+Tous les modeles ont ete recolores et convertis en .glb ; certains gestes ont ete ajoutes.
+
+trotteur.glb  : "Alien Bug Animated" par CDmir - CC0
+                https://opengameart.org/content/alien-bug-animated
+cracheur.glb  : "Lizardman" par sunburn - CC-BY 3.0
+                https://opengameart.org/content/lizardman
+                Modifications : maillage allege, couleurs, relief, squelette et animations ajoutes.
+fouisseur.glb : "Swamp Limule" par CDmir - CC0
+                https://opengameart.org/content/swamp-limule
+                Modifications : pattes allongees, carapace relevee.
+guepe.glb     : "Modified Wasp" par Gary Monsey, d'apres "3D Hornet/Wasp" de MikeMoon - CC0
+                https://opengameart.org/content/modified-wasp
+broyeur.glb   : "Glutton Demon" par Teh_Bucket, d'apres un concept de RayMooHawk - CC0
+                https://opengameart.org/content/glutton-demon
+golem.glb     : "Fire/Ice/Stone Golem" par umask007, textures de yughues - CC-BY 3.0
+                https://opengameart.org/content/fireicestone-golem
+                Modifications : couleurs, lueur.
+
+acide.glb     : cree pour le jeu avec Blender.
+
+CC-BY 3.0 : https://creativecommons.org/licenses/by/3.0/
+CC0 : https://creativecommons.org/publicdomain/zero/1.0/

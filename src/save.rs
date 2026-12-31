@@ -376,7 +376,7 @@ fn restore_game(
     }
     for (kind, hp, pos) in save.hostiles {
         let pos = Vec3::from_array(pos);
-        let e = spawn_hostile(&mut commands, &mut meshes, &mut materials, kind, pos);
+        let e = spawn_hostile(&mut commands, kind, pos);
         commands.entity(e).insert(Transform::from_translation(pos)).entry::<HostileCreature>().and_modify(move |mut h| h.hp = hp);
     }
 

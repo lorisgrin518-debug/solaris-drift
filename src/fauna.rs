@@ -16,7 +16,7 @@ pub struct FaunaPlugin;
 
 impl Plugin for FaunaPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostStartup, spawn_peaceful_herds)
+        app.add_event::<AcidSpit>().add_systems(PostStartup, spawn_peaceful_herds)
             .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
@@ -72,7 +72,7 @@ pub struct PeacefulAnimal {
     pause: f32,
 }
 
-/// Dépouille d'un animal abattu : elle tombe, reste un moment, puis s'enfonce dans le sable.
+/// Dépouille d'un animal ou d'une créature abattue : elle tombe, reste un moment, puis s'enfonce dans le sable.
 #[derive(Component, Default)]
 pub struct Carcass {
     pub age: f32,
@@ -82,9 +82,9 @@ pub struct Carcass {
 pub const CARCASS_SINKS: f32 = 6.0;
 const CARCASS_GONE: f32 = 9.0;
 
-/// L'animal cesse aussitôt de compter dans le troupeau ; seul son corps reste.
-pub fn bring_down(commands: &mut Commands, animal: Entity) {
-    commands.entity(animal).remove::<PeacefulAnimal>().insert(Carcass::default());
+/// L'animal ou la créature cesse aussitôt de compter ; seul son corps reste.
+pub fn bring_down(commands: &mut Commands, body: Entity) {
+    commands.entity(body).remove::<(PeacefulAnimal, HostileCreature)>().insert(Carcass::default());
 }
 
 fn age_carcasses(mut commands: Commands, time: Res<Time>, state: Res<ColonyState>, mut q: Query<(Entity, &mut Carcass)>) {
@@ -188,89 +188,53 @@ fn renew_herds(
     state.log(format!("Un nouvel animal approche : {name}."));
 }
 
-pub fn spawn_hostile(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    kind: HostileKind,
-    origin: Vec3,
-) -> Entity {
-    let (hp, speed, dmg, col, scale) = match kind {
-        HostileKind::Skitter => (35.0, 4.4, 5.0, Color::srgb(0.55, 0.16, 0.35), 0.85),
-        HostileKind::Spitter => (45.0, 3.2, 9.0, Color::srgb(0.30, 0.56, 0.16), 0.90),
-        HostileKind::Burrower => (65.0, 3.6, 11.0, Color::srgb(0.60, 0.38, 0.18), 1.05),
-        HostileKind::Wasp => (32.0, 5.8, 7.0, Color::srgb(0.92, 0.62, 0.14), 0.75),
-        HostileKind::Brute => (130.0, 2.2, 16.0, Color::srgb(0.28, 0.16, 0.12), 1.50),
-        HostileKind::Golem => (190.0, 1.7, 18.0, Color::srgb(0.14, 0.75, 0.72), 1.70),
+pub fn spawn_hostile(commands: &mut Commands, kind: HostileKind, origin: Vec3) -> Entity {
+    let (hp, speed, dmg) = match kind {
+        HostileKind::Skitter => (35.0, 4.4, 5.0),
+        HostileKind::Spitter => (45.0, 3.2, 9.0),
+        HostileKind::Burrower => (65.0, 3.6, 11.0),
+        HostileKind::Wasp => (32.0, 5.8, 7.0),
+        HostileKind::Brute => (130.0, 2.2, 16.0),
+        HostileKind::Golem => (190.0, 1.7, 18.0),
     };
     let mut rng = rand::thread_rng();
-    let p = ground_pos(origin.x + rng.gen_range(-4.0..4.0), origin.z + rng.gen_range(-4.0..4.0), 0.0);
-    let mat = materials.add(StandardMaterial {
-        base_color: col,
-        emissive: if kind == HostileKind::Golem { LinearRgba::rgb(0.25, 1.6, 1.5) } else { LinearRgba::BLACK },
-        perceptual_roughness: 0.6,
-        ..default()
-    });
-    let eye_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.75, 0.2),
-        emissive: LinearRgba::rgb(4.0, 1.8, 0.2),
-        ..default()
-    });
-    let leg_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.2, 0.12, 0.10), ..default() });
-
+    let p = ground_pos(origin.x + rng.gen_range(-4.0..4.0), origin.z + rng.gen_range(-4.0..4.0), hover(kind));
     commands
-        .spawn((
-            HostileCreature { kind, hp, speed, dmg, attack_cd: 0.0 },
-            Transform::from_translation(p),
-            Visibility::default(),
-        ))
-        .with_children(|ch| {
-            // Corps articulé + tête + yeux lumineux
-            ch.spawn((
-                Mesh3d(meshes.add(Cuboid::new(0.7 * scale, 0.45 * scale, 1.15 * scale))),
-                MeshMaterial3d(mat.clone()),
-                Transform::from_xyz(0.0, 0.55 * scale, 0.0),
-            ));
-            ch.spawn((
-                Mesh3d(meshes.add(Sphere::new(0.28 * scale))),
-                MeshMaterial3d(mat.clone()),
-                Transform::from_xyz(0.0, 0.62 * scale, 0.62 * scale),
-            ));
-            ch.spawn((
-                Mesh3d(meshes.add(Sphere::new(0.11 * scale))),
-                MeshMaterial3d(eye_mat),
-                Transform::from_xyz(0.0, 0.72 * scale, 0.85 * scale),
-            ));
-            if kind == HostileKind::Wasp {
-                // Ailes pour les Guêpes solaires
-                for s in [-1.0_f32, 1.0] {
-                    ch.spawn((
-                        Mesh3d(meshes.add(Cuboid::new(1.1 * scale, 0.04, 0.42 * scale))),
-                        MeshMaterial3d(mat.clone()),
-                        Transform::from_xyz(s * 0.72 * scale, 0.82 * scale, 0.0),
-                    ));
-                }
-            } else {
-                // 4 pattes pour les créatures terrestres
-                for (lx, lz) in [(-0.45, 0.35), (0.45, 0.35), (-0.45, -0.35), (0.45, -0.35)] {
-                    ch.spawn((
-                        Mesh3d(meshes.add(Cone::new(0.09 * scale, 0.72 * scale))),
-                        MeshMaterial3d(leg_mat.clone()),
-                        Transform::from_xyz(lx * scale, 0.32 * scale, lz * scale)
-                            .with_rotation(Quat::from_rotation_x(std::f32::consts::PI)),
-                    ));
-                }
-            }
-        })
+        .spawn((HostileCreature { kind, hp, speed, dmg, attack_cd: 0.0 }, Transform::from_translation(p), Visibility::default()))
         .id()
+}
+
+/// Altitude de vol de la guêpe solaire.
+pub const WASP_HEIGHT: f32 = 1.9;
+
+/// Jet d'acide du cracheur, de sa gueule à sa cible.
+#[derive(Event)]
+pub struct AcidSpit {
+    pub from: Vec3,
+    pub to: Vec3,
+}
+
+fn mouth(tr: &Transform) -> Vec3 {
+    tr.translation + Vec3::Y * 1.75 + tr.forward() * 0.7
+}
+
+fn hover(kind: HostileKind) -> f32 {
+    if kind == HostileKind::Wasp { WASP_HEIGHT } else { 0.0 }
+}
+
+/// Tourne en douceur vers une cible, sans se pencher.
+fn face(tr: &mut Transform, target: Vec3, dt: f32) {
+    let dir = (target - tr.translation).with_y(0.0);
+    if dir.length() > 0.1 {
+        let heading = Transform::default().looking_to(dir, Vec3::Y).rotation;
+        tr.rotation = tr.rotation.slerp(heading, (dt * 5.0).min(1.0));
+    }
 }
 
 fn update_resonance_and_raids(
     mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut raid_evs: EventReader<TriggerRaidEvent>,
     nests: Query<(&AlienNest, &Transform)>,
 ) {
@@ -304,7 +268,7 @@ fn update_resonance_and_raids(
     if let Some((count, label)) = trigger_size {
         for _ in 0..count {
             let kind = pool[rng.gen_range(0..pool.len())];
-            spawn_hostile(&mut commands, &mut meshes, &mut materials, kind, nest_pos);
+            spawn_hostile(&mut commands, kind, nest_pos);
         }
         state.log(format!("{label} : {count} creatures sortent du nid !"));
     }
@@ -315,6 +279,7 @@ fn update_hostiles(
     mut state: ResMut<ColonyState>,
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
+    mut spits: EventWriter<AcidSpit>,
     mut hostiles: Query<(&mut HostileCreature, &mut Transform)>,
     buildings: Query<(Entity, &Building, &Transform), Without<HostileCreature>>,
     mut colonists: Query<(&mut Colonist, &Transform), (Without<HostileCreature>, Without<Building>)>,
@@ -343,6 +308,11 @@ fn update_hostiles(
                     color: Color::srgb(1.0, 0.25, 0.15),
                 });
                 h.attack_cd = 1.35;
+                // Elle fait face d'un coup à sa proie
+                face(&mut tr, ctr.translation, 1.0);
+                if h.kind == HostileKind::Spitter {
+                    spits.send(AcidSpit { from: mouth(&tr), to: ctr.translation + Vec3::Y * 1.1 });
+                }
                 continue;
             }
         }
@@ -356,25 +326,22 @@ fn update_hostiles(
         let Some((b_ent, _, b_tr)) = target else { continue };
         let diff = (b_tr.translation - tr.translation).with_y(0.0);
         let dist = diff.length();
+        if h.attack_cd <= 0.0 || dist > 4.2 {
+            face(&mut tr, b_tr.translation, dt);
+        }
         let reach = if h.kind == HostileKind::Spitter { 10.5 } else { 2.3 };
         if dist > reach {
             let d = diff / dist;
             tr.translation += d * (h.speed * dt * 0.5).min(dist);
-            let hover = if h.kind == HostileKind::Wasp { 2.6 } else { 0.55 };
-            tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover;
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover(h.kind);
         } else if h.attack_cd <= 0.0 {
             dmg_ev.send(DamageBuildingEvent { target: b_ent, amount: h.dmg, from: tr.translation });
+            let hit = b_tr.translation + Vec3::Y;
             if h.kind == HostileKind::Spitter {
-                vfx_ev.send(SpawnVfxEvent::Laser {
-                    from: tr.translation + Vec3::Y * 0.8,
-                    to: b_tr.translation + Vec3::Y * 1.0,
-                    color: Color::srgb(0.45, 0.95, 0.2),
-                });
+                spits.send(AcidSpit { from: mouth(&tr), to: hit });
+            } else {
+                vfx_ev.send(SpawnVfxEvent::Spark { pos: hit, color: Color::srgb(1.0, 0.65, 0.2) });
             }
-            vfx_ev.send(SpawnVfxEvent::Spark {
-                pos: b_tr.translation + Vec3::Y * 1.0,
-                color: Color::srgb(1.0, 0.65, 0.2),
-            });
             h.attack_cd = 1.25;
         }
     }
@@ -398,7 +365,7 @@ fn update_turrets(
         if e <= 0.0 || b.turret_cd > 0.0 { continue; }
         if let Some((h_ent, mut h, htr)) = hostiles
             .iter_mut()
-            .find(|(_, _, htr)| htr.translation.distance(b_tr.translation) < 20.0)
+            .find(|(_, h, htr)| h.hp > 0.0 && htr.translation.distance(b_tr.translation) < 20.0)
         {
             h.hp -= 15.0 * e * state.research.damage_against(h.kind.species());
             b.turret_cd = 1.25 / e.max(0.35);
@@ -414,7 +381,7 @@ fn update_turrets(
             if h.hp <= 0.0 {
                 state.record_kill(h.kind.species());
                 state.crystal += 2.5;
-                commands.entity(h_ent).despawn_recursive();
+                bring_down(&mut commands, h_ent);
             }
         }
     }

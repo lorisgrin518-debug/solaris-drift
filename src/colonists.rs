@@ -1219,7 +1219,7 @@ fn colonist_combat(
             if h.hp <= 0.0 {
                 state.record_kill(h.kind.species());
                 state.crystal += 3.0;
-                commands.entity(h_ent).despawn_recursive();
+                bring_down(&mut commands, h_ent);
             }
         }
     }
