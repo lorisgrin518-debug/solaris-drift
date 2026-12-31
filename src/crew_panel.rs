@@ -5,6 +5,7 @@ use bevy::ui::FocusPolicy;
 use crate::colonists::Colonist;
 use crate::hud::{short_name, CrewUi};
 use crate::skills::{Interest, Job, Priority, Skill};
+use crate::mood_panel::{panel_width, spawn_mood};
 use crate::schedule::{spawn_schedule, PANEL_WIDTH};
 use crate::state::{AppScreen, CrewTab, Selection};
 use crate::ui::{BG_BTN, BORDER_AMBER, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
@@ -73,6 +74,7 @@ fn sync_crew_panel(
     let width = match tab {
         CrewTab::Priorities => NAME_W + (CELL_W + 6.0) * Job::ALL.len() as f32 + 32.0,
         CrewTab::Schedule => PANEL_WIDTH,
+        CrewTab::Mood => panel_width(colonists.iter().count()),
     };
     commands
         .spawn((
@@ -101,7 +103,7 @@ fn sync_crew_panel(
             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() })
                 .with_children(|row| {
                     row.spawn(Node { column_gap: Val::Px(6.0), ..default() }).with_children(|tabs| {
-                        for (kind, label) in [(CrewTab::Priorities, "PRIORITES"), (CrewTab::Schedule, "EMPLOI DU TEMPS")] {
+                        for (kind, label) in [(CrewTab::Priorities, "PRIORITES"), (CrewTab::Schedule, "EMPLOI DU TEMPS"), (CrewTab::Mood, "BONHEUR")] {
                             let active = kind == tab;
                             tabs.spawn((
                                 Button,
@@ -126,10 +128,11 @@ fn sync_crew_panel(
                         b.spawn(text("Fermer", 12.0, Color::WHITE));
                     });
                 });
-            if tab == CrewTab::Schedule {
-                let crew: Vec<_> = colonists.iter().map(|(e, c)| (e, short_name(c.name))).collect();
-                spawn_schedule(p, &crew);
-                return;
+            let crew: Vec<_> = colonists.iter().map(|(e, c)| (e, short_name(c.name))).collect();
+            match tab {
+                CrewTab::Priorities => {}
+                CrewTab::Schedule => return spawn_schedule(p, &crew),
+                CrewTab::Mood => return spawn_mood(p, &crew),
             }
             p.spawn(text("Cliquez sur une case pour changer la priorite. Le niveau monte avec la pratique.", 11.5, TEXT_MUTED));
             p.spawn(Node { column_gap: Val::Px(18.0), ..default() }).with_children(|row| {

@@ -621,7 +621,7 @@ fn update_world_labels(
 }
 
 fn is_danger(log: &str) -> bool {
-    ["ASSAUT", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete"]
+    ["ASSAUT", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete", "craquer", "CRISE"]
         .iter()
         .any(|w| log.contains(w))
 }
@@ -763,6 +763,10 @@ fn update_selection_panel(
                     b.kind.name(), b.kind.desc(), b.state_label(),
                     b.hp, b.max_hp, b.hp_ratio() * 100.0, b.efficiency() * 100.0, b.heat
                 );
+                if b.kind == BuildingType::Room {
+                    let owner = colonists.iter().find(|c| c.room == Some(e)).map_or("personne", |c| c.name);
+                    info.push_str(&format!("\nOccupant : {owner}"));
+                }
                 match b.kind {
                     BuildingType::Depot => info.push_str(&format!("\nStock maximum : {:.0} par ressource", state.storage_cap)),
                     BuildingType::Battery => info.push_str(&format!("\nReseau : {:.0} / {:.0} Wh stockes", state.power_stored, state.power_capacity)),

@@ -3,12 +3,13 @@ use bevy::prelude::*;
 use crate::buildings::{BuildStatus, Building, BuildingPart};
 use crate::fauna::{HostileCreature, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
+use crate::mood::{Cause, Crisis, Mood, MoodEvent};
 use crate::research::{Topic, SPECIES_SCIENCE};
 use crate::schedule::{Schedule, Slot};
 use crate::session::NewGameSet;
 use crate::skills::{Interest, Job, Priorities, Priority, Skill, Skills, Trait, TraitMods};
 use crate::state::{
-    ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind,
+    ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind,
     Selection, SpawnVfxEvent, TriggerRaidEvent, WeaponKind,
 };
 use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode, SharedMaterials};
@@ -65,6 +66,11 @@ pub struct Colonist {
     pub job: Option<Job>,
     pub schedule: Schedule,
     pub last_dish: Option<Dish>,
+    pub mood: Mood,
+    /// Chambre privée attribuée à ce colon.
+    pub room: Option<Entity>,
+    /// Éveillé la nuit loin de tout feu.
+    in_the_dark: bool,
 }
 
 /// Un colon épuisé s'endort sous ce seuil...
@@ -79,6 +85,9 @@ const REST_BEDTIME: f32 = 90.0;
 const REST_WEARY: f32 = 30.0;
 /// Sous ce moral, le temps libre sert à se détendre.
 const MORALE_LOW: f32 = 50.0;
+/// Quantités mangées en une fois, faute de plat cuisiné.
+const RATION: f32 = 4.0;
+const RAW_MEAT: f32 = 3.0;
 
 impl Colonist {
     /// Colon en bonne santé, sans trait, de niveau moyen partout.
@@ -109,6 +118,9 @@ impl Colonist {
             job: None,
             schedule: Schedule::default(),
             last_dish: None,
+            mood: Mood::new(),
+            room: None,
+            in_the_dark: false,
         }
     }
 
@@ -117,26 +129,66 @@ impl Colonist {
     }
 
     /// Mange le meilleur plat prêt, sinon des rations, sinon de la viande crue.
-    fn eat(&mut self, state: &mut ColonyState) {
-        let (food, water, morale) = if let Some(dish) = state.pantry.serve(self.last_dish) {
+    fn eat(&mut self, state: &mut ColonyState, place: Cause) {
+        let (food, water, taste) = if let Some(dish) = state.pantry.serve(self.last_dish) {
             let (food, water) = dish.nutrition();
-            let morale = dish.morale(self.last_dish);
+            let again = self.last_dish == Some(dish);
             self.last_dish = Some(dish);
-            (food, water, morale)
-        } else if state.food >= 4.0 {
-            state.food -= 4.0;
+            (food, water, if again { Cause::SameDish(dish) } else { Cause::Dish(dish) })
+        } else if state.food >= RATION {
+            state.food -= RATION;
             self.last_dish = None;
-            (60.0, 0.0, 0.0)
-        } else if state.meat >= 3.0 {
-            state.meat -= 3.0;
+            (60.0, 0.0, Cause::ColdRations)
+        } else if state.meat >= RAW_MEAT {
+            state.meat -= RAW_MEAT;
             self.last_dish = None;
-            (45.0, 0.0, -5.0)
+            (45.0, 0.0, Cause::RawMeat)
         } else {
             return;
         };
         self.food = (self.food + food).min(100.0);
         self.water = (self.water + water).min(100.0);
-        self.morale = (self.morale + morale).clamp(0.0, 100.0);
+        self.mood.remember(taste);
+        self.mood.remember(place);
+    }
+
+    /// Tout ce qui pèse en ce moment sur le moral, avec sa valeur.
+    pub fn causes(&self) -> Vec<(&'static str, f32)> {
+        let need = |value: f32, low: &'static str, none: &'static str| match value {
+            v if v <= 0.0 => Some((none, -20.0)),
+            v if v < 25.0 => Some((low, -6.0)),
+            _ => None,
+        };
+        let state = [
+            need(self.food, "A faim", "Affame"),
+            need(self.water, "A soif", "Assoiffe"),
+            self.injured.then_some(("Blesse", -12.0)),
+            (self.rest < REST_WEARY).then_some(("Epuise", -10.0)),
+            self.in_the_dark.then_some(("Seul dans le noir", -6.0)),
+        ];
+        let loss = self.mods().morale_loss;
+        state
+            .into_iter()
+            .flatten()
+            .chain(self.mood.causes().map(|c| (c.label(), c.value())))
+            .map(|(label, v)| (label, if v < 0.0 { v * loss } else { v }))
+            .collect()
+    }
+
+    /// Moral vers lequel ce colon tend.
+    pub fn mood_target(&self) -> f32 {
+        (50.0 + self.causes().iter().map(|(_, v)| v).sum::<f32>()).clamp(0.0, 100.0)
+    }
+
+    /// Façon dont ce colon craque, selon son caractère.
+    fn temper(&self) -> Crisis {
+        if self.traits.contains(&Trait::BigEater) {
+            Crisis::Binge
+        } else if self.skills.interest(Skill::Combat) == Interest::Likes {
+            Crisis::Rage
+        } else {
+            Crisis::Withdraw
+        }
     }
 
     fn set_job(&mut self, job: Option<Job>) {
@@ -150,10 +202,11 @@ impl Colonist {
     fn practice(&mut self, skill: Skill, work: f32, state: &mut ColonyState) -> f32 {
         let mods = self.mods();
         let useful = work * self.skills.factor(skill) * mods.work[skill as usize];
-        // Faire ce qu'on aime remonte le moral, s'y forcer l'entame
-        let mut mood = self.skills.interest(skill).morale_per_hour() * work / 10.0;
-        if mood < 0.0 { mood *= mods.morale_loss; }
-        self.morale = (self.morale + mood).clamp(0.0, 100.0);
+        match self.skills.interest(skill) {
+            Interest::Likes => self.mood.remember(Cause::LikedWork),
+            Interest::Dislikes => self.mood.remember(Cause::HatedWork),
+            _ => {}
+        }
         if let Some(level) = self.skills.gain(skill, work) {
             state.log(format!("{} progresse : {} niveau {level}.", self.name, skill.name()));
         }
@@ -209,18 +262,6 @@ impl Colonist {
         let starts = loss > 0.0 && !self.deprived;
         self.deprived = loss > 0.0;
         starts
-    }
-
-    /// Le moral baisse lentement, plus vite en cas de souffrance, et remonte la nuit près d'un feu.
-    fn update_morale(&mut self, hours: f32, night: bool, near_fire: bool, relaxing: bool) {
-        let mut rate = -0.6;
-        if relaxing { rate += if near_fire { 2.5 } else { 1.0 }; }
-        if self.rest < REST_WEARY { rate -= 1.0; }
-        if self.deprived { rate -= 4.0; }
-        if self.injured { rate -= 1.5; }
-        if night { rate += if near_fire { 0.7 } else { -1.0 }; }
-        if rate < 0.0 { rate *= self.mods().morale_loss; }
-        self.morale = (self.morale + rate * hours).clamp(0.0, 100.0);
     }
 
     /// Vitesse de travail selon le moral : 60 % au plus bas, 120 % au plus haut.
@@ -366,6 +407,7 @@ fn update_colonists(
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform), (Without<Colonist>, Without<Building>)>,
     mut nests: Query<(&mut AlienNest, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>)>,
     mut monoliths: Query<(&mut Monolith, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>, Without<AlienNest>)>,
+    mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut fields: Query<&mut Field>,
     mut animals: Query<(Entity, &mut PeacefulAnimal, &Transform), Without<Colonist>>,
 ) {
@@ -380,6 +422,13 @@ fn update_colonists(
     };
     let shelters = usable(BuildingType::Shelter);
     let campfires = usable(BuildingType::Campfire);
+    let tables = usable(BuildingType::Table);
+    let games = usable(BuildingType::Leisure);
+    let rooms: Vec<(Entity, Vec3)> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.kind == BuildingType::Room && b.efficiency() > 0.0)
+        .map(|(e, _, t)| (e, t.translation))
+        .collect();
     let night = state.is_night();
     let mut deaths = 0;
 
@@ -390,6 +439,22 @@ fn update_colonists(
         colonists.iter().filter(|(_, c, _)| c.needs_medkit()).map(|(e, _, t)| (e, t.translation)).collect()
     };
     let mut treated: Vec<(Entity, f32)> = Vec::new();
+
+    // Une chambre par colon : la sienne tant qu'elle tient debout, sinon la première libre
+    let mut free: Vec<Entity> = rooms.iter().map(|(e, _)| *e).collect();
+    for (_, mut c, _) in &mut colonists {
+        let kept = c.room.filter(|r| c.is_alive() && free.contains(r));
+        if c.room != kept {
+            c.room = kept;
+        }
+        free.retain(|r| Some(*r) != kept);
+    }
+    for (_, mut c, _) in &mut colonists {
+        if c.room.is_none() && c.is_alive() && !free.is_empty() {
+            c.room = Some(free.remove(0));
+            state.log(format!("{} s'installe dans sa chambre.", c.name));
+        }
+    }
 
     for (ent, mut c, mut tr) in &mut colonists {
         if !c.is_alive() {
@@ -423,34 +488,107 @@ fn update_colonists(
             state.water -= 4.0;
             c.water = (c.water + 60.0).min(100.0);
         }
-        if c.food < 30.0 {
-            c.eat(&mut state);
-        }
         if c.suffer_deprivation(hours) {
             state.log(format!("{} manque d'eau ou de nourriture et perd de la sante !", c.name));
         }
         let near_fire = campfires.iter().any(|p| p.distance(tr.translation) < 14.0);
+        c.in_the_dark = night && !near_fire && !c.resting;
         let slot = c.schedule.at(state.hour);
         let available = !state.alert && c.order == ColonistOrder::Auto;
         let relaxing = available
             && !c.resting
             && (slot == Slot::Relax || (slot == Slot::Free && c.morale < MORALE_LOW));
-        c.update_morale(hours, night, near_fire, relaxing);
+        let (target, temper) = (c.mood_target(), c.temper());
+        let Colonist { mood, morale, .. } = &mut *c;
+        match mood.update(morale, target, hours, temper) {
+            Some(MoodEvent::Warning) => state.log(format!("{} est a bout et risque de craquer !", c.name)),
+            Some(MoodEvent::Breaks) => state.log(format!("CRISE : {} {} !", c.name, temper.announce())),
+            Some(MoodEvent::Recovers) => state.log(format!("{} se calme et reprend le travail.", c.name)),
+            None => {}
+        }
+
+        // Un colon en crise n'écoute plus personne
+        if let Some(crisis) = c.mood.crisis() {
+            c.order = ColonistOrder::Auto;
+            c.resting = false;
+            c.set_job(None);
+            let here = tr.translation;
+            let nearest = |kinds: &[BuildingType]| {
+                buildings
+                    .iter()
+                    .filter(|(_, b, _)| b.status == BuildStatus::Built && (kinds.is_empty() || kinds.contains(&b.kind)))
+                    .map(|(e, _, t)| (e, t.translation))
+                    .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+            };
+            let goal = match crisis {
+                Crisis::Withdraw => {
+                    c.status = "S'isole";
+                    let away = here.with_y(0.0).try_normalize().unwrap_or(Vec3::X) * 26.0;
+                    (here.with_y(0.0).length() < 25.0).then_some((None, away))
+                }
+                Crisis::Binge => {
+                    c.status = "Devore tout";
+                    nearest(&[BuildingType::Kitchen, BuildingType::Depot]).map(|(e, p)| (Some(e), p))
+                }
+                Crisis::Rage => {
+                    c.status = "Casse tout";
+                    nearest(&[]).map(|(e, p)| (Some(e), p))
+                }
+            };
+            let Some((victim, goal)) = goal else { continue };
+            if here.with_y(0.0).distance(goal.with_y(0.0)) > 2.4 {
+                move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                continue;
+            }
+            c.work_timer += dt;
+            if c.work_timer < 2.5 { continue; }
+            c.work_timer = 0.0;
+            match (crisis, victim) {
+                (Crisis::Binge, _) => {
+                    state.food = (state.food - 3.0).max(0.0);
+                    c.food = 100.0;
+                }
+                (Crisis::Rage, Some(target)) => {
+                    dmg_ev.send(DamageBuildingEvent { target, amount: 6.0, from: here });
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        // Repas : à table si possible, sur place si la faim presse
+        if c.food < 30.0 && has_food(&state) {
+            let table = nearest_of(&tables, tr.translation).filter(|_| available && c.food > 12.0);
+            match table {
+                Some(_) if c.resting => {}
+                Some(goal) if goal.distance(tr.translation) > 2.6 => {
+                    c.status = "Va manger";
+                    c.set_job(None);
+                    move_toward(&mut tr, goal, 3.6 * spd_mult * dt, &mut c.walk_phase);
+                    continue;
+                }
+                Some(_) => c.eat(&mut state, Cause::AtTable),
+                None => c.eat(&mut state, Cause::OnTheGo),
+            }
+        }
 
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
-        let bed = shelters
-            .iter()
-            .min_by(|a, b| a.distance(tr.translation).total_cmp(&b.distance(tr.translation)))
-            .copied();
+        let room = c.room.and_then(|r| rooms.iter().find(|(e, _)| *e == r)).map(|(_, p)| *p);
+        let bed = room.or_else(|| nearest_of(&shelters, tr.translation));
         let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
-        let recovery = if bed_far.is_some() { 0.0 } else if bed.is_some() { 28.0 } else { 14.0 };
+        let recovery = if bed_far.is_some() { 0.0 } else if room.is_some() { 32.0 } else if bed.is_some() { 28.0 } else { 14.0 };
         if c.update_rest(hours, available, recovery, slot) {
             c.progress = c.rest / 100.0;
             if let Some(goal) = bed_far {
                 c.status = "Va dormir";
                 move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c.walk_phase);
             } else {
-                c.status = if bed.is_some() { "Dort (abri)" } else { "Dort dehors" };
+                c.status = if room.is_some() { "Dort (chambre)" } else if bed.is_some() { "Dort (abri)" } else { "Dort dehors" };
+                if room.is_some() {
+                    c.mood.remember(Cause::OwnRoom);
+                } else if bed.is_none() {
+                    c.mood.remember(Cause::BareGround);
+                }
             }
             continue;
         }
@@ -651,8 +789,13 @@ fn update_colonists(
             let fire = campfires.iter().min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
             if relaxing {
                 c.status = "Se detend";
-                if let Some(fire) = fire.filter(|f| f.distance(here) > 3.5) {
-                    move_toward(&mut tr, *fire, 3.1 * spd_mult * dt, &mut c.walk_phase);
+                let fun = nearest_of(&games, here);
+                if let Some(goal) = fun.or(fire.copied()) {
+                    if goal.distance(here) > if fun.is_some() { 2.4 } else { 3.5 } {
+                        move_toward(&mut tr, goal, 3.1 * spd_mult * dt, &mut c.walk_phase);
+                    } else {
+                        c.mood.remember(if fun.is_some() { Cause::Fun } else { Cause::Fireside });
+                    }
                 }
             } else if let Some(fire) = fire.filter(|_| night && !near_fire) {
                 c.status = "Rejoint le feu";
@@ -812,9 +955,18 @@ fn update_colonists(
 
     if deaths > 0 {
         for (_, mut c, _) in &mut colonists {
-            c.morale = (c.morale - 20.0 * deaths as f32).max(0.0);
+            c.morale = (c.morale - 10.0 * deaths as f32).max(0.0);
+            c.mood.remember(Cause::Grief);
         }
     }
+}
+
+fn nearest_of(places: &[Vec3], here: Vec3) -> Option<Vec3> {
+    places.iter().copied().min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)))
+}
+
+fn has_food(state: &ColonyState) -> bool {
+    state.pantry.total() > 0 || state.food >= RATION || state.meat >= RAW_MEAT
 }
 
 fn node_job(kind: NodeKind) -> Job {
@@ -838,7 +990,7 @@ fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32,
         NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
         NodeKind::Cactus => { state.water += take * 0.6; state.food += take * 0.6; }
         NodeKind::Gourd => state.water += take * 1.4,
-        NodeKind::Ember => { state.food += take * 1.2; c.morale = (c.morale + 2.0).min(100.0); }
+        NodeKind::Ember => { state.food += take * 1.2; c.mood.remember(Cause::Berries); }
         NodeKind::Lily => state.resonance -= take * 0.8,
         NodeKind::Aloe => if last {
             state.meds += 1;
@@ -987,12 +1139,30 @@ mod tests {
     }
 
     #[test]
-    fn morale_depends_on_comfort_and_drives_work_speed() {
-        let (mut warm, mut cold) = (colonist(), colonist());
-        warm.update_morale(5.0, true, true, false);
-        cold.update_morale(5.0, true, false, false);
-        assert!(warm.morale > 75.0 && cold.morale < 75.0);
-        assert!(warm.work_speed() > cold.work_speed());
+    fn comfort_lifts_the_mood_and_hardship_lowers_it() {
+        let mut state = ColonyState::default();
+        let (mut cosy, mut rough, mut calm) = (colonist(), colonist(), colonist());
+        cosy.mood.remember(Cause::OwnRoom);
+        cosy.eat(&mut state, Cause::AtTable);
+        calm.traits = &[Trait::Optimist];
+        for c in [&mut rough, &mut calm] {
+            c.mood.remember(Cause::BareGround);
+            c.injured = true;
+            c.rest = 10.0;
+        }
+        assert!(cosy.mood_target() > colonist().mood_target());
+        assert!(rough.mood_target() < calm.mood_target() && calm.mood_target() < colonist().mood_target());
+        cosy.morale = 90.0;
+        rough.morale = 20.0;
+        assert!(cosy.work_speed() > rough.work_speed());
+    }
+
+    #[test]
+    fn each_character_breaks_in_its_own_way() {
+        let (mut eater, mut fighter) = (colonist(), colonist());
+        eater.traits = &[Trait::BigEater];
+        fighter.skills = Skills::new([4; 7], [Interest::Likes; 7]);
+        assert_eq!((eater.temper(), fighter.temper(), colonist().temper()), (Crisis::Binge, Crisis::Rage, Crisis::Withdraw));
     }
 
     #[test]
@@ -1020,7 +1190,7 @@ mod tests {
         grumpy.skills = Skills::new([4; 7], [Interest::Dislikes; 7]);
         let normal = happy.practice(Skill::Botany, 20.0, &mut state);
         grumpy.practice(Skill::Botany, 20.0, &mut state);
-        assert!(happy.morale > 75.0 && grumpy.morale < 75.0);
+        assert!(happy.mood_target() > grumpy.mood_target());
 
         let mut gifted = colonist();
         gifted.traits = &[Trait::GreenThumb];
@@ -1040,28 +1210,16 @@ mod tests {
     }
 
     #[test]
-    fn relaxing_by_the_fire_lifts_morale_and_weariness_lowers_it() {
-        let (mut fire, mut sand, mut weary, mut busy) = (colonist(), colonist(), colonist(), colonist());
-        fire.update_morale(3.0, false, true, true);
-        sand.update_morale(3.0, false, false, true);
-        weary.rest = 20.0;
-        weary.update_morale(3.0, false, false, false);
-        busy.update_morale(3.0, false, false, false);
-        assert!(fire.morale > sand.morale && sand.morale > 75.0);
-        assert!(weary.morale < busy.morale && busy.morale < 75.0);
-    }
-
-    #[test]
     fn each_desert_plant_has_its_own_use() {
         let (mut c, mut st) = (colonist(), ColonyState::default());
-        let (water, food, meds, morale) = (st.water, st.food, st.meds, c.morale);
+        let (water, food, meds, mood) = (st.water, st.food, st.meds, c.mood_target());
         use crate::research::{research_knowing, Species};
         st.research = research_knowing(&[Species::Gourd, Species::Ember, Species::Aloe, Species::Lily]);
         st.resonance = 5.0;
         collect(&mut c, &mut st, NodeKind::Gourd, 5.0, false);
         assert!(st.water > water && st.food == food);
         collect(&mut c, &mut st, NodeKind::Ember, 5.0, false);
-        assert!(st.food > food && c.morale > morale);
+        assert!(st.food > food && c.mood_target() > mood);
         collect(&mut c, &mut st, NodeKind::Aloe, 5.0, false);
         assert_eq!(st.meds, meds);
         collect(&mut c, &mut st, NodeKind::Aloe, 2.0, true);

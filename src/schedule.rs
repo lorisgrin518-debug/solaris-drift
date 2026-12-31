@@ -146,7 +146,7 @@ pub fn spawn_schedule(p: &mut ChildBuilder, crew: &[(Entity, &str)]) {
         });
     }
     p.spawn(text("Libre : travaille s'il y a de quoi faire, se repose si le moral est bas.", 11.0, TEXT_MUTED));
-    p.spawn(text("Detente : le moral remonte, surtout pres d'un feu de camp. Les blesses sont soignes a toute heure eveillee.", 11.0, TEXT_MUTED));
+    p.spawn(text("Detente : le moral remonte, au Coin detente ou pres d'un feu de camp. Les blesses sont soignes a toute heure eveillee.", 11.0, TEXT_MUTED));
 }
 
 fn handle_schedule_clicks(

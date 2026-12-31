@@ -53,15 +53,6 @@ impl Interest {
     fn max_level(self) -> u8 {
         if self == Self::Dislikes { DISLIKED_MAX_LEVEL } else { MAX_LEVEL }
     }
-
-    /// Moral gagné ou perdu par heure de travail.
-    pub fn morale_per_hour(self) -> f32 {
-        match self {
-            Self::Likes => 1.5,
-            Self::Dislikes => -1.5,
-            _ => 0.0,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -282,7 +273,7 @@ impl Trait {
             Self::HeavySleeper => "fatigue +30%",
             Self::Frugal => "faim et soif -25%",
             Self::Fragile => "degats subis +25%",
-            Self::Optimist => "perd son moral 2x moins vite",
+            Self::Optimist => "les soucis pesent 2x moins",
             Self::Pacifist => "degats infliges -50%",
         }
     }

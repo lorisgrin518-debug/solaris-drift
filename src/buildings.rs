@@ -191,6 +191,54 @@ pub fn spawn_building(
                 add_part(meshes.add(Cuboid::new(0.86, 0.06, 1.1)), s.red.clone(), v(x, 0.63, 0.0), id, false);
             }
         }
+        BuildingType::Room => {
+            // Petite chambre à un lit, ouverte vers la caméra : tapis, chevet et lampe
+            add_part(meshes.add(Cuboid::new(3.0, 0.3, 3.0)), s.wood.clone(), v(0.0, 0.03, 0.0), id, true);
+            add_part(meshes.add(Cuboid::new(3.0, 1.9, 0.14)), s.sandstone.clone(), v(0.0, 1.1, -1.43), id, false);
+            add_part(meshes.add(Cuboid::new(0.14, 1.9, 2.9)), s.sandstone.clone(), v(-1.43, 1.1, 0.0), id, false);
+            add_part(meshes.add(Cuboid::new(0.14, 0.9, 2.9)), s.sandstone.clone(), v(1.43, 0.6, 0.0), id, false);
+            add_part(meshes.add(Cuboid::new(3.3, 0.08, 1.3)), s.rust.clone(), v(0.0, 2.12, -0.95), Quat::from_rotation_x(0.12), false);
+            add_part(meshes.add(Cylinder::new(0.85, 0.03)), s.red.clone(), v(0.45, 0.2, 0.55), id, false);
+            add_part(meshes.add(Cuboid::new(1.05, 0.3, 2.0)), s.wood.clone(), v(-0.75, 0.33, -0.3), id, false);
+            add_part(meshes.add(Cuboid::new(0.95, 0.18, 1.9)), s.fabric.clone(), v(-0.75, 0.55, -0.3), id, false);
+            add_part(meshes.add(Cuboid::new(0.97, 0.07, 1.15)), s.aloe.clone(), v(-0.75, 0.66, 0.08), id, false);
+            add_part(meshes.add(Cuboid::new(0.5, 0.55, 0.5)), s.wood.clone(), v(0.2, 0.45, -1.05), id, false);
+            add_part(meshes.add(Sphere::new(0.16)), s.amber.clone(), v(0.2, 0.88, -1.05), id, false);
+        }
+        BuildingType::Table => {
+            add_part(meshes.add(Cuboid::new(2.3, 0.1, 1.1)), s.wood.clone(), v(0.0, 0.8, 0.0), id, true);
+            for (x, z) in [(-0.95, -0.4), (0.95, -0.4), (-0.95, 0.4), (0.95, 0.4)] {
+                add_part(meshes.add(Cuboid::new(0.1, 0.9, 0.1)), s.wood.clone(), v(x, 0.35, z), id, false);
+            }
+            for (i, (x, z)) in [(-0.6, -0.95), (0.6, -0.95), (-0.6, 0.95), (0.6, 0.95)].into_iter().enumerate() {
+                add_part(meshes.add(Cylinder::new(0.26, 0.55)), s.rust.clone(), v(x, 0.22, z), id, false);
+                let bowl = if i % 2 == 0 { s.sandstone.clone() } else { s.fabric.clone() };
+                add_part(meshes.add(Cylinder::new(0.15, 0.09)), bowl, v(x, 0.89, z * 0.3), id, false);
+            }
+            // Grande toile d'ombrage
+            add_part(meshes.add(Cylinder::new(0.05, 2.7)), s.wood.clone(), v(0.0, 1.35, 0.0), id, false);
+            add_part(meshes.add(Cone::new(1.35, 0.5)), s.red.clone(), v(0.0, 2.75, 0.0), id, false);
+        }
+        BuildingType::Leisure => {
+            // Tapis, plateau de jeu, coussins et tambour
+            add_part(meshes.add(Cylinder::new(1.8, 0.24)), s.red.clone(), v(0.0, 0.04, 0.0), id, true);
+            add_part(meshes.add(Cylinder::new(1.45, 0.02)), s.fabric.clone(), v(0.0, 0.17, 0.0), id, false);
+            add_part(meshes.add(Cuboid::new(0.95, 0.35, 0.95)), s.wood.clone(), v(0.0, 0.34, 0.0), id, false);
+            for i in 0..16 {
+                let (x, z) = ((i % 4) as f32 * 0.2 - 0.3, (i / 4) as f32 * 0.2 - 0.3);
+                let tile = if (i % 4 + i / 4) % 2 == 0 { s.basalt.clone() } else { s.sandstone.clone() };
+                add_part(meshes.add(Cuboid::new(0.19, 0.03, 0.19)), tile, v(x, 0.53, z), id, false);
+            }
+            for (x, z) in [(-0.3, 0.1), (0.1, -0.3), (0.3, 0.3)] {
+                add_part(meshes.add(Cylinder::new(0.06, 0.12)), s.crystal.clone(), v(x, 0.6, z), id, false);
+            }
+            for (i, mat) in [&s.red, &s.gourd, &s.aloe].into_iter().enumerate() {
+                let a = 0.6 + i as f32 * 1.7;
+                add_part(meshes.add(Cylinder::new(0.36, 0.18)), mat.clone(), v(a.cos() * 1.15, 0.27, a.sin() * 1.15), id, false);
+            }
+            add_part(meshes.add(Cylinder::new(0.3, 0.6)), s.rust.clone(), v(0.75, 0.46, -1.05), id, false);
+            add_part(meshes.add(Cylinder::new(0.32, 0.06)), s.fabric.clone(), v(0.75, 0.78, -1.05), id, false);
+        }
         BuildingType::Solar => {
             add_part(meshes.add(Cylinder::new(0.6, 0.3)), s.basalt.clone(), v(0.0, 0.15, 0.0), id, true);
             add_part(meshes.add(Cylinder::new(0.1, 1.4)), s.scrap.clone(), v(0.0, 0.9, 0.0), id, false);

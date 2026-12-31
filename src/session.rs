@@ -398,6 +398,48 @@ mod tests {
         assert!(world.query::<&Colonist>().iter(world).all(|c| c.health > 90.0));
     }
 
+    #[test]
+    fn a_comfortable_camp_makes_a_happier_crew() {
+        use crate::state::BuildingType::{Leisure, Room, Table};
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        for (kind, x, z) in [(Room, -9.0, 8.0), (Room, -5.0, 8.0), (Room, -1.0, 8.0), (Room, 3.0, 8.0), (Table, 7.0, 7.0), (Leisure, 8.0, -2.0)] {
+            app.world_mut().spawn((Building::built(kind), Transform::from_xyz(x, 0.0, z)));
+        }
+        run_hours(&mut app, 96.0);
+        let world = app.world_mut();
+        let mut rooms: Vec<_> = world.query::<&Colonist>().iter(world).filter_map(|c| c.room).collect();
+        rooms.sort();
+        rooms.dedup();
+        assert_eq!(rooms.len(), 4, "une chambre chacun");
+        for c in world.query::<&Colonist>().iter(world) {
+            println!("CONFORT J+4 {} moral {:.0} {:?}", c.name, c.morale, c.causes());
+            assert!(c.morale > 60.0);
+            let labels: Vec<_> = c.causes().iter().map(|(l, _)| *l).collect();
+            assert!(["Sa propre chambre", "Repas a table", "S'est bien amuse"].iter().all(|l| labels.contains(l)), "{} {labels:?}", c.name);
+        }
+    }
+
+    #[test]
+    fn a_desperate_colonist_breaks_things_then_recovers() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        crew_member(world, "Teo Marsh").morale = 0.0;
+        crew_member(world, "Teo Marsh").mood.remember(crate::mood::Cause::Grief);
+        crew_member(world, "Teo Marsh").injured = true;
+        world.resource_mut::<ColonyState>().meds = 0;
+        run_hours(&mut app, 4.6);
+        let world = app.world_mut();
+        assert_eq!(crew_member(world, "Teo Marsh").status, "Casse tout");
+        run_hours(&mut app, 1.4);
+        let world = app.world_mut();
+        assert!(world.query::<&Building>().iter(world).any(|b| b.hp < b.max_hp));
+        run_hours(&mut app, 3.0);
+        let teo = crew_member(app.world_mut(), "Teo Marsh");
+        assert!(teo.mood.crisis().is_none() && teo.morale > 30.0);
+    }
+
     /// Sans aucun choix du joueur, aucune carte ne doit provoquer d'assaut les premiers jours.
     #[test]
     fn an_untouched_colony_is_safe_for_three_days_on_every_map() {

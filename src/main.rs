@@ -9,6 +9,8 @@ mod food_ui;
 mod hud;
 mod icons;
 mod map;
+mod mood;
+mod mood_panel;
 mod outcome;
 mod props;
 mod research;
@@ -37,6 +39,7 @@ use map::MapCode;
 use outcome::OutcomePlugin;
 use food::FoodPlugin;
 use food_ui::FoodUiPlugin;
+use mood_panel::MoodPanelPlugin;
 use research_panel::ResearchPanelPlugin;
 use schedule::SchedulePlugin;
 use session::SessionPlugin;
@@ -83,7 +86,7 @@ fn main() {
             CameraPlugin,
             UiPlugin,
             HudPlugin,
-            (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin),
+            (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
         ))
         .run();

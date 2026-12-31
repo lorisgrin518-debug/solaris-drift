@@ -44,6 +44,9 @@ pub enum BuildingType {
     Workshop,
     Lab,
     Field,
+    Room,
+    Table,
+    Leisure,
 }
 
 /// Onglets du menu de construction.
@@ -72,7 +75,7 @@ impl BuildCategory {
     pub fn buildings(self) -> &'static [BuildingType] {
         use BuildingType::*;
         match self {
-            Self::Camp => &[Shelter, Campfire, Depot],
+            Self::Camp => &[Shelter, Room, Table, Leisure, Campfire, Depot],
             Self::Energy => &[Solar, Battery],
             Self::Supplies => &[Condenser, Field, Farm, Kitchen],
             Self::Production => &[Workshop, Lab, Medbay, Collector],
@@ -101,6 +104,9 @@ impl BuildingType {
             Self::Workshop => "Atelier",
             Self::Lab => "Bureau de recherche",
             Self::Field => "Champ",
+            Self::Room => "Chambre",
+            Self::Table => "Table",
+            Self::Leisure => "Coin detente",
         }
     }
 
@@ -122,6 +128,9 @@ impl BuildingType {
             Self::Medbay => "Soigne les colons blesses (4W)",
             Self::Workshop => "Permet de fabriquer kits, armes, armures (5W)",
             Self::Lab => "Un colon y etudie especes et projets (bouton Recherche)",
+            Self::Room => "Un lit prive pour un seul colon (moral +10)",
+            Self::Table => "L'equipage vient y manger (moral +5)",
+            Self::Leisure => "Jeux et musique aux heures de detente (moral +9)",
             Self::Field => "Un colon y seme et recolte la plante choisie",
         }
     }
@@ -146,6 +155,9 @@ impl BuildingType {
             Self::Workshop => (18.0, 0.0, 6.0, 0.0),
             Self::Lab => (14.0, 6.0, 0.0, 0.0),
             Self::Field => (6.0, 4.0, 0.0, 0.0),
+            Self::Room => (14.0, 8.0, 0.0, 0.0),
+            Self::Table => (8.0, 4.0, 0.0, 0.0),
+            Self::Leisure => (10.0, 0.0, 4.0, 0.0),
         }
     }
 
@@ -162,8 +174,9 @@ impl BuildingType {
             Self::Condenser => 80.0,
             Self::Solar => 75.0,
             Self::Absorber | Self::Farm | Self::Field => 70.0,
-            Self::Pylon => 65.0,
-            Self::Campfire => 60.0,
+            Self::Pylon | Self::Leisure => 65.0,
+            Self::Room => 110.0,
+            Self::Campfire | Self::Table => 60.0,
         }
     }
 
@@ -188,7 +201,7 @@ impl BuildingType {
     pub fn radius(self) -> f32 {
         match self {
             Self::Shelter | Self::Depot | Self::Farm | Self::Field => 2.0,
-            Self::Wall | Self::Workshop | Self::Medbay | Self::Lab => 1.7,
+            Self::Wall | Self::Workshop | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
             _ => 1.3,
@@ -453,6 +466,7 @@ pub enum CrewTab {
     #[default]
     Priorities,
     Schedule,
+    Mood,
 }
 
 #[derive(Resource, Default)]
