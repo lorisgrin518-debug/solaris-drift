@@ -369,7 +369,7 @@ fn restore_game(
 
     for a in save.animals {
         let pos = Vec3::from_array(a.pos);
-        let e = spawn_animal(&mut commands, &mut meshes, &mut materials, &shared, a.species, pos.xz());
+        let e = spawn_animal(&mut commands, a.species, pos.xz());
         let mut animal = PeacefulAnimal::new(a.species, pos);
         (animal.tamed, animal.hunted, animal.hp) = (a.tamed, a.hunted, a.hp);
         commands.entity(e).insert(animal);

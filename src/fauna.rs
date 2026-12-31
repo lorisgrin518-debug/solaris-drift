@@ -10,7 +10,7 @@ use crate::state::{
     ground_pos, height_at, AppScreen, BuildingType, ColonyState, DamageBuildingEvent,
     SpawnVfxEvent, TriggerRaidEvent,
 };
-use crate::world::{AlienNest, SharedMaterials};
+use crate::world::AlienNest;
 
 pub struct FaunaPlugin;
 
@@ -20,7 +20,7 @@ impl Plugin for FaunaPlugin {
             .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
-                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful, renew_herds)
+                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful, renew_herds, age_carcasses)
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -68,6 +68,35 @@ pub struct PeacefulAnimal {
     speed: f32,
     /// Secondes de fuite restantes après un tir.
     scared: f32,
+    /// Secondes de pause restantes, pour brouter.
+    pause: f32,
+}
+
+/// Dépouille d'un animal abattu : elle tombe, reste un moment, puis s'enfonce dans le sable.
+#[derive(Component, Default)]
+pub struct Carcass {
+    pub age: f32,
+}
+
+/// Secondes avant que la dépouille ne s'enfonce, puis ne disparaisse.
+pub const CARCASS_SINKS: f32 = 6.0;
+const CARCASS_GONE: f32 = 9.0;
+
+/// L'animal cesse aussitôt de compter dans le troupeau ; seul son corps reste.
+pub fn bring_down(commands: &mut Commands, animal: Entity) {
+    commands.entity(animal).remove::<PeacefulAnimal>().insert(Carcass::default());
+}
+
+fn age_carcasses(mut commands: Commands, time: Res<Time>, state: Res<ColonyState>, mut q: Query<(Entity, &mut Carcass)>) {
+    if state.paused {
+        return;
+    }
+    for (e, mut c) in &mut q {
+        c.age += time.delta_secs() * state.speed;
+        if c.age > CARCASS_GONE {
+            commands.entity(e).despawn_recursive();
+        }
+    }
 }
 
 /// Nombre d'animaux, sauvages ou apprivoisés, que le désert maintient autour du camp.
@@ -84,7 +113,7 @@ impl PeacefulAnimal {
             Species::Carapace => (75.0, 1.3),
             _ => (95.0, 2.4),
         };
-        Self { species, tamed: false, hunted: false, hp, wander: pos, speed, scared: 0.0 }
+        Self { species, tamed: false, hunted: false, hp, wander: pos, speed, scared: 0.0, pause: 0.0 }
     }
 
     pub fn meat(&self) -> f32 {
@@ -108,6 +137,7 @@ impl PeacefulAnimal {
     pub fn hit(&mut self, damage: f32, pos: Vec3, from: Vec3) {
         self.hp -= damage;
         self.scared = 3.0;
+        self.pause = 0.0;
         let away = pos + (pos - from).with_y(0.0).normalize_or_zero() * 16.0;
         let clamp = |v: f32| v.clamp(-HERD_RANGE, HERD_RANGE);
         self.wander = ground_pos(clamp(away.x), clamp(away.z), 0.0);
@@ -116,53 +146,22 @@ impl PeacefulAnimal {
 
 fn spawn_peaceful_herds(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    shared: Res<SharedMaterials>,
     layout: Res<MapLayout>,
 ) {
     let herds = [Species::Dromacristal, Species::Dromacristal, Species::Fennec, Species::Carapace];
     for (species, p) in herds.into_iter().zip(layout.herds) {
-        spawn_animal(&mut commands, &mut meshes, &mut materials, &shared, species, p);
+        spawn_animal(&mut commands, species, p);
     }
 }
 
 pub fn spawn_animal(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    shared: &SharedMaterials,
     species: Species,
     at: Vec2,
 ) -> Entity {
-    let (color, scale) = match species {
-        Species::Fennec => (Color::srgb(0.91, 0.59, 0.25), 0.5),
-        Species::Carapace => (Color::srgb(0.31, 0.53, 0.47), 0.8),
-        _ => (Color::srgb(0.83, 0.64, 0.42), 0.9),
-    };
-    let mat = materials.add(StandardMaterial { base_color: color, ..default() });
     let pos = ground_pos(at.x, at.y, 0.0);
     commands
         .spawn((PeacefulAnimal::new(species, pos), Transform::from_translation(pos), Visibility::default()))
-        .with_children(|ch| {
-            ch.spawn((
-                Mesh3d(meshes.add(Cuboid::new(scale, scale * 0.7, scale * 1.5))),
-                MeshMaterial3d(mat.clone()),
-                Transform::from_xyz(0.0, scale * 0.75, 0.0),
-            ));
-            for (lx, lz) in [(-0.35, 0.45), (0.35, 0.45), (-0.35, -0.45), (0.35, -0.45)] {
-                ch.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(scale * 0.1, scale * 0.65))),
-                    MeshMaterial3d(mat.clone()),
-                    Transform::from_xyz(lx * scale, scale * 0.32, lz * scale),
-                ));
-            }
-            ch.spawn((
-                Mesh3d(meshes.add(Sphere::new(scale * 0.32))),
-                MeshMaterial3d(shared.crystal.clone()),
-                Transform::from_xyz(0.0, scale * 1.2, 0.0),
-            ));
-        })
         .id()
 }
 
@@ -171,9 +170,6 @@ fn renew_herds(
     mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    shared: Res<SharedMaterials>,
     animals: Query<(), With<PeacefulAnimal>>,
 ) {
     if state.paused || animals.iter().count() >= HERD_SIZE {
@@ -187,7 +183,7 @@ fn renew_herds(
     let mut rng = rand::thread_rng();
     let species = [Species::Dromacristal, Species::Fennec, Species::Carapace][rng.gen_range(0..3)];
     let at = Vec2::from_angle(rng.gen_range(0.0..std::f32::consts::TAU)) * 65.0;
-    spawn_animal(&mut commands, &mut meshes, &mut materials, &shared, species, at);
+    spawn_animal(&mut commands, species, at);
     let name = state.research.name_of(species);
     state.log(format!("Un nouvel animal approche : {name}."));
 }
@@ -447,6 +443,11 @@ fn update_peaceful(
                 )
             };
             a.wander = ground_pos(nx, nz, 0.0);
+            a.pause = if a.scared > 0.0 { 0.0 } else { rng.gen_range(2.0..9.0) };
+        }
+        if a.pause > 0.0 {
+            a.pause -= dt;
+            continue;
         }
         a.scared = (a.scared - dt).max(0.0);
         let pace = if a.scared > 0.0 { 0.7 } else { 0.4 };
@@ -455,9 +456,8 @@ fn update_peaceful(
         if d > 0.2 {
             tr.translation += (dir / d) * (a.speed * pace * dt).min(d);
             tr.translation.y = height_at(tr.translation.x, tr.translation.z);
-            let look = tr.translation + dir / d;
-            let y = tr.translation.y;
-            tr.look_at(Vec3::new(look.x, y, look.z), Vec3::Y);
+            let heading = Transform::default().looking_to(dir, Vec3::Y).rotation;
+            tr.rotation = tr.rotation.slerp(heading, (dt * 4.0).min(1.0));
         }
     }
 }

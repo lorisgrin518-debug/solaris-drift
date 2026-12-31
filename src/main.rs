@@ -1,3 +1,4 @@
+mod animals;
 mod atmosphere;
 mod buildings;
 mod camera;
@@ -32,6 +33,7 @@ mod world;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 
+use animals::AnimalsPlugin;
 use atmosphere::AtmospherePlugin;
 use buildings::BuildingsPlugin;
 use camera::CameraPlugin;
@@ -97,7 +99,7 @@ fn main() {
             HudPlugin,
             (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
-            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin),
+            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin),
         ))
         .run();
 }

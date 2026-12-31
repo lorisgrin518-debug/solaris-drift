@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::buildings::{Building, FallingDebris};
 use crate::colonists::Colonist;
-use crate::fauna::{HostileCreature, PeacefulAnimal};
+use crate::fauna::{Carcass, HostileCreature, PeacefulAnimal};
 use crate::state::{ActiveDilemma, AppScreen, ColonyState, Selection};
 use crate::hud::CrewUi;
 use crate::vfx::VfxItem;
@@ -56,6 +56,7 @@ type GameEntityFilter = Or<(
     With<Colonist>,
     With<HostileCreature>,
     With<PeacefulAnimal>,
+    With<Carcass>,
     With<ResourceNode>,
     With<AlienNest>,
     With<Monolith>,
@@ -375,6 +376,21 @@ mod tests {
         assert!(count::<PeacefulAnimal>(&mut app) < 4);
         run_hours(&mut app, 140.0);
         assert_eq!(count::<PeacefulAnimal>(&mut app), 4);
+    }
+
+    #[test]
+    fn a_killed_animal_leaves_the_herd_then_its_body_vanishes() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let prey = world.query_filtered::<Entity, With<PeacefulAnimal>>().iter(world).next().unwrap();
+        crate::fauna::bring_down(&mut world.commands(), prey);
+        world.flush();
+        run_hours(&mut app, 0.4);
+        assert_eq!((count::<PeacefulAnimal>(&mut app), count::<Carcass>(&mut app)), (3, 1));
+        run_hours(&mut app, 1.0);
+        assert_eq!(count::<Carcass>(&mut app), 0);
+        assert!(app.world().get_entity(prey).is_err(), "le corps a disparu");
     }
 
     /// Trois champs et une cuisine doivent nourrir l'équipage sans aucune autre aide.

@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
-use crate::fauna::{HostileCreature, PeacefulAnimal};
+use crate::fauna::{bring_down, HostileCreature, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
 use crate::research::{Topic, SPECIES_SCIENCE};
@@ -993,7 +993,7 @@ fn update_colonists(
                             state.meat += a.meat();
                             state.log(format!("{} rapporte {:.0} viandes.", c.name, a.meat()));
                             state.collect_sample(a.species);
-                            commands.entity(target).despawn_recursive();
+                            bring_down(&mut commands, target);
                         }
                     }
                 }
