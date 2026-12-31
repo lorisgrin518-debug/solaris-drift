@@ -6,6 +6,7 @@ use crate::buildings::{BuildStatus, Building, BuildingPart, PERCH};
 use crate::fauna::{bring_down, HostileCreature, HostileKind, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
 use crate::nav::{Nav, Route};
+use crate::heatwave::gives_shade;
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
 use crate::research::{Topic, SPECIES_SCIENCE};
 use crate::schedule::{Schedule, Slot};
@@ -107,6 +108,12 @@ pub struct Colonist {
     on_watch: bool,
     #[serde(skip)]
     route: Route,
+    /// Coup de soleil accumulé pendant une vague de chaleur, de 0 à 100.
+    #[serde(default)]
+    pub sun: f32,
+    /// Se repose à l'ombre jusqu'à avoir refroidi.
+    #[serde(default)]
+    cooling: bool,
     pub away: Away,
     /// Numéro du portrait.
     pub face: usize,
@@ -120,6 +127,10 @@ const REST_WAKE_AT: f32 = 80.0;
 const REST_NAP_UNTIL: f32 = 45.0;
 /// Aux heures de sommeil, un colon va au lit sous ce seuil et récupère entièrement.
 const REST_BEDTIME: f32 = 90.0;
+/// Six heures au soleil d'une canicule mènent au coup de chaleur ; un colon libre s'arrête avant.
+const SUN_PER_HOUR: f32 = 16.0;
+const SHADE_PER_HOUR: f32 = 28.0;
+const TOO_HOT: f32 = 60.0;
 /// Trop fatigué, un colon perd le moral.
 const REST_WEARY: f32 = 30.0;
 /// Sous ce moral, le temps libre sert à se détendre.
@@ -164,6 +175,8 @@ impl Colonist {
             station: None,
             on_watch: false,
             route: Route::default(),
+            sun: 0.0,
+            cooling: false,
             away: Away::Here,
             face: 0,
         }
@@ -235,6 +248,7 @@ impl Colonist {
             need(self.food, "A faim", "Affame"),
             need(self.water, "A soif", "Assoiffe"),
             self.injured.then_some(("Blesse", -12.0)),
+            (self.sun > TOO_HOT).then_some(("A trop chaud", -8.0)),
             (self.rest < REST_WEARY).then_some(("Epuise", -10.0)),
             self.in_the_dark.then_some(("Seul dans le noir", -6.0)),
         ];
@@ -341,6 +355,24 @@ impl Colonist {
             }
         }
         self.resting
+    }
+
+    /// Grande chaleur : au soleil, le colon chauffe, a soif et s'épuise ; à l'ombre ou la nuit, il refroidit.
+    /// Renvoie `true` quand il attrape un coup de chaleur.
+    fn bake(&mut self, hours: f32, in_the_sun: bool) -> bool {
+        let before = self.sun;
+        if in_the_sun {
+            self.sun = (self.sun + SUN_PER_HOUR * hours).min(100.0);
+            self.water = (self.water - 4.0 * hours).max(0.0);
+            self.rest = (self.rest - 3.0 * hours).max(0.0);
+        } else {
+            self.sun = (self.sun - SHADE_PER_HOUR * hours).max(0.0);
+        }
+        if self.sun >= 100.0 {
+            self.health = (self.health - 5.0 * hours).max(0.0);
+        }
+        self.cooling = self.sun > if self.cooling { 15.0 } else { TOO_HOT };
+        before < 100.0 && self.sun >= 100.0
     }
 
     /// Soif et faim à zéro : le colon perd de la santé. Renvoie `true` au moment où cela commence.
@@ -580,6 +612,12 @@ fn update_colonists(
         .filter(|(_, b, _)| b.kind == BuildingType::Shelter && b.efficiency() > 0.0)
         .map(|(e, _, t)| (e, t.translation))
         .collect();
+    let shades: Vec<Vec3> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.status == BuildStatus::Built && gives_shade(b.kind))
+        .map(|(_, _, t)| t.translation)
+        .collect();
+    let scorching = state.heat_wave.scorches(state.temp_c);
     let shelter_spots: Vec<Vec3> = shelters.iter().map(|(_, p)| *p).collect();
     let campfires = usable(BuildingType::Campfire);
     let tables = usable(BuildingType::Table);
@@ -710,6 +748,10 @@ fn update_colonists(
         if c.water < 30.0 && state.water >= 4.0 {
             state.water -= 4.0;
             c.water = (c.water + 60.0).min(100.0);
+        }
+        let shaded = shades.iter().any(|p| p.with_y(0.0).distance(tr.translation.with_y(0.0)) < 3.5);
+        if c.bake(hours, scorching && !shaded) {
+            state.log(format!("Coup de chaleur : {} perd de la sante, mettez ce colon a l'ombre !", c.name));
         }
         if c.suffer_deprivation(hours) {
             state.log(format!("{} manque d'eau ou de nourriture et perd de la sante !", c.name));
@@ -865,6 +907,17 @@ fn update_colonists(
                 move_toward(&mut tr, away, 3.8 * spd_mult * dt, &mut c, &nav);
                 continue;
             }
+        }
+
+        // Trop chaud : une pause à l'ombre, sauf ordre du joueur ou alerte
+        if let Some(shade) = nearest_of(&shades, tr.translation).filter(|_| available && c.cooling) {
+            c.status = "A l'ombre";
+            c.set_job(None);
+            c.resting = false;
+            if shade.distance(tr.translation) > 2.6 {
+                move_toward(&mut tr, shade, 3.6 * spd_mult * dt, &mut c, &nav);
+            }
+            continue;
         }
 
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)

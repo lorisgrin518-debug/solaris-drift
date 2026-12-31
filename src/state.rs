@@ -6,6 +6,7 @@ use crate::expedition::Expeditions;
 use crate::food::Pantry;
 use crate::armory::Orders;
 use crate::attacks::NextAttack;
+use crate::heatwave::HeatWave;
 use crate::industry::Goods;
 use crate::research::{Research, Species, Tech, Topic};
 
@@ -294,6 +295,8 @@ pub struct ColonyState {
     #[serde(default)]
     pub attack: NextAttack,
     #[serde(default)]
+    pub heat_wave: HeatWave,
+    #[serde(default)]
     pub regrow_timer: f32,
     pub alert: bool,
     pub scrap: f32,
@@ -350,6 +353,7 @@ impl Default for ColonyState {
             life_stage: 0,
             tech_tree: true,
             attack: NextAttack::default(),
+            heat_wave: HeatWave::default(),
             regrow_timer: 0.0,
             alert: false,
             scrap: 55.0,

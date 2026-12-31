@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::awakening::clear_sky;
+use crate::heatwave::EXTRA_DEGREES;
 use crate::state::{AppScreen, ColonyState, Weather};
 
 pub struct AtmospherePlugin;
@@ -64,7 +65,9 @@ fn update_atmosphere(
             let d = state.day;
             state.log(format!("Jour {d}"));
         }
-        state.weather_timer -= dt;
+        if !state.heat_wave.is_on() {
+            state.weather_timer -= dt;
+        }
         if state.weather_timer <= 0.0 {
             let mut rng = rand::thread_rng();
             let r: f32 = rng.gen();
@@ -90,6 +93,7 @@ fn update_atmosphere(
     state.temp_c = 8.0
         + day_k * 34.0
         + if state.weather == Weather::Flare { 9.0 } else { 0.0 }
+        + if state.heat_wave.is_on() { EXTRA_DEGREES } else { 0.0 }
         - if state.weather == Weather::Storm { 5.0 } else { 0.0 };
 
     // Couleur du ciel & brouillard atmosphérique
@@ -103,12 +107,17 @@ fn update_atmosphere(
     if state.weather == Weather::Storm {
         sky = sky.lerp(storm_c, 0.72);
     }
+    // Air blanc et jaune des grandes chaleurs
+    if state.heat_wave.is_on() {
+        sky = sky.lerp(Vec3::new(0.98, 0.80, 0.46), 0.6 * day_k);
+    }
     let col = Color::srgb(sky.x, sky.y, sky.z);
     clear_color.0 = col;
     ambient.brightness = 110.0 + day_k * 260.0;
 
     if let Ok((mut light, mut tr)) = suns.get_single_mut() {
         let mult = match state.weather {
+            Weather::Clear if state.heat_wave.is_on() => 1.3,
             Weather::Clear => 1.0,
             Weather::Storm => 0.45,
             Weather::Flare => 1.45,

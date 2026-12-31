@@ -119,7 +119,7 @@ mod tests {
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
             .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin))
-            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin, crate::nav::NavPlugin));
+            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin, crate::nav::NavPlugin, crate::heatwave::HeatWavePlugin));
         app.update();
         app
     }
@@ -849,6 +849,73 @@ mod tests {
         assert_eq!(world.resource::<ColonyState>().scrap, 83.0);
     }
 
+    /// Partie où la vague de chaleur arrive dans `hours` heures, à 8 h du matin, sans attaque.
+    fn before_the_heat(hours: f32) -> App {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
+        let mut s = world.resource_mut::<ColonyState>();
+        s.hour = 8.0;
+        s.heat_wave = crate::heatwave::HeatWave::Coming { hours, announced: false };
+        app
+    }
+
+    fn calm_hours(app: &mut App, hours: usize) {
+        for _ in 0..hours {
+            app.world_mut().resource_mut::<ActiveDilemma>().current = None;
+            app.world_mut().resource_mut::<ColonyState>().paused = false;
+            run_hours(app, 1.0);
+        }
+    }
+
+    #[test]
+    fn a_heat_wave_is_announced_then_heats_up_then_passes() {
+        let mut app = before_the_heat(14.0);
+        let label = |app: &App| app.world().resource::<ColonyState>().heat_wave.label();
+        calm_hours(&mut app, 1);
+        assert_eq!(label(&app), None);
+        calm_hours(&mut app, 3);
+        assert!(label(&app).unwrap().starts_with("Canicule dans"));
+        calm_hours(&mut app, 24);
+        let s = app.world().resource::<ColonyState>();
+        assert!(label(&app).unwrap().starts_with("CANICULE encore") && s.temp_c > 50.0, "{}", s.temp_c);
+        calm_hours(&mut app, 40);
+        assert_eq!(label(&app), None);
+    }
+
+    #[test]
+    fn free_colonists_take_shade_but_one_kept_in_the_sun_falls_ill() {
+        let mut app = before_the_heat(0.0);
+        // Un ordre impossible à finir retient Teo en plein soleil, jusqu'au milieu de l'après-midi
+        let mut hottest = 0.0f32;
+        let mut shaded = false;
+        for _ in 0..92 {
+            let world = app.world_mut();
+            let mut s = world.resource_mut::<ColonyState>();
+            (s.water, s.food, s.paused) = (90.0, 90.0, false);
+            world.resource_mut::<ActiveDilemma>().current = None;
+            let far = Vec3::new(40.0, 0.0, 40.0);
+            for (mut c, mut t) in world.query::<(&mut Colonist, &mut Transform)>().iter_mut(world) {
+                if c.name == "Teo Marsh" {
+                    c.order = crate::colonists::ColonistOrder::MoveTo(far);
+                    t.translation = far - Vec3::X * 5.0;
+                } else {
+                    hottest = hottest.max(c.sun);
+                    shaded |= c.status == "A l'ombre";
+                }
+            }
+            run_hours(&mut app, 0.1);
+        }
+        let world = app.world_mut();
+        assert!(shaded && hottest < 90.0, "{hottest}");
+        let teo = crew_member(world, "Teo Marsh");
+        assert!(teo.sun >= 100.0 && teo.health < 100.0);
+        assert!(world.resource::<ColonyState>().logs.iter().any(|l| l.contains("Coup de chaleur")));
+    }
+
     /// Entoure le camp d'une clôture carrée, avec un portail au sud.
     fn fence_in(app: &mut App) {
         use crate::buildings::BARRIER_HALF;
@@ -988,7 +1055,7 @@ mod tests {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
         // Et d'avant le Réveil
-        for key in ["life", "life_stage", "attack", "orders", "regrow_timer", "tech_tree", "goods", "wrecks"] {
+        for key in ["life", "life_stage", "attack", "heat_wave", "orders", "regrow_timer", "tech_tree", "goods", "wrecks"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();

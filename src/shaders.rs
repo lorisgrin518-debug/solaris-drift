@@ -129,6 +129,10 @@ fn update_shader_uniforms(
         .lerp(Vec3::new(0.92, 0.42, 0.26), dusk * 0.8)
         .lerp(Vec3::new(0.76, 0.50, 0.28), storm_k);
 
+    let hot = if state.heat_wave.is_on() { 0.6 * day_k } else { 0.0 };
+    let top = top.lerp(Vec3::new(0.78, 0.62, 0.38), hot);
+    let horizon = horizon.lerp(Vec3::new(1.0, 0.82, 0.48), hot);
+
     for (_, m) in sky_mats.iter_mut() {
         m.uniforms.top_color = top.extend(1.0);
         m.uniforms.horizon_color = horizon.extend(1.0);

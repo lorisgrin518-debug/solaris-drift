@@ -82,6 +82,10 @@ impl Crop {
 /// Eau versée à chaque semis, et réserve que l'équipage garde pour boire.
 const SOW_WATER: f32 = 5.0;
 const WATER_RESERVE: f32 = 15.0;
+/// Pendant une vague de chaleur, un champ semé boit la réserve d'eau (par heure)...
+const FIELD_THIRST: f32 = 0.4;
+/// ... et se dessèche s'il n'en reste pas assez.
+const WILTING: f32 = 0.04;
 
 /// Champ : `crop` est la culture voulue, `planted` celle qui pousse vraiment.
 #[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -132,6 +136,22 @@ impl Field {
         }
     }
 
+    /// Une heure ou moins de grande chaleur. Renvoie `true` si le champ vient de mourir de soif.
+    fn bake(&mut self, hours: f32, water: &mut f32) -> bool {
+        if self.planted.is_none() || self.ripe() {
+            return false;
+        }
+        if *water > WATER_RESERVE {
+            *water -= FIELD_THIRST * hours;
+            return false;
+        }
+        self.growth -= WILTING * hours;
+        if self.growth <= 0.0 {
+            (self.planted, self.growth) = (None, 0.0);
+        }
+        self.planted.is_none()
+    }
+
     pub fn describe(&self) -> String {
         let now = match self.planted {
             None => "A semer (5 eau)".to_string(),
@@ -145,7 +165,7 @@ impl Field {
     }
 }
 
-fn grow_fields(time: Res<Time>, state: Res<ColonyState>, mut fields: Query<(&mut Field, &Building)>) {
+fn grow_fields(time: Res<Time>, mut state: ResMut<ColonyState>, mut fields: Query<(&mut Field, &Building)>) {
     if state.paused {
         return;
     }
@@ -154,7 +174,13 @@ fn grow_fields(time: Res<Time>, state: Res<ColonyState>, mut fields: Query<(&mut
         if b.status == BuildStatus::Ruined {
             (field.planted, field.growth) = (None, 0.0);
         } else {
-            field.grow(hours * b.efficiency() * state.research.farm());
+            let hot = state.heat_wave.is_on();
+            if !hot || state.water > WATER_RESERVE {
+                field.grow(hours * b.efficiency() * state.research.farm());
+            }
+            if hot && field.bake(hours, &mut state.water) {
+                state.log("Un champ est mort de soif : il manque d'eau en reserve.");
+            }
         }
     }
 }
@@ -417,5 +443,20 @@ mod tests {
         assert_eq!(p.serve(Some(Dish::Flatbread)), Some(Dish::Stew));
         assert_eq!(p.serve(None), None);
         assert_eq!(Dish::Stew.morale(Some(Dish::Stew)), 4.5);
+    }
+
+    #[test]
+    fn a_field_drinks_in_the_heat_and_dies_without_water() {
+        let mut f = Field { planted: Some(Crop::Cactus), growth: 0.5, ..default() };
+        let mut water = 40.0;
+        for _ in 0..40 {
+            assert!(!f.bake(1.0, &mut water));
+        }
+        assert!((water - 24.0).abs() < 0.01 && f.growth == 0.5, "{water}");
+        water = 5.0;
+        let lasted = (0..40).take_while(|_| !f.bake(1.0, &mut water)).count();
+        assert!((11..=13).contains(&lasted) && f.planted.is_none() && water == 5.0, "{lasted}");
+        let mut ripe = Field { planted: Some(Crop::Cactus), growth: 1.0, ..default() };
+        assert!(!ripe.bake(50.0, &mut water) && ripe.ripe());
     }
 }

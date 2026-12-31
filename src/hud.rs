@@ -648,7 +648,7 @@ fn update_world_labels(
 }
 
 fn is_danger(log: &str) -> bool {
-    ["ASSAUT", "ATTAQUE", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete", "craquer", "CRISE"]
+    ["ASSAUT", "ATTAQUE", "CANICULE", "Coup de chaleur", "EVEIL", "BALISE", "ALERTE ACTIVEE", "mort(e)", "effondre", "Coupure", "manque", "blesse", "Court-circuit", "Eruption", "Tempete", "craquer", "CRISE"]
         .iter()
         .any(|w| log.contains(w))
 }
@@ -674,7 +674,10 @@ fn update_hud_text(
                     Weather::Storm => ("Tempete de sable", Color::srgb(0.95, 0.66, 0.34)),
                     Weather::Flare => ("Eruption solaire", Color::srgb(0.98, 0.42, 0.28)),
                 };
-                (format!("{:.0}C exterieur - {label}", state.temp_c), c)
+                match state.heat_wave.label() {
+                    Some(hot) => (format!("{:.0}C - {hot}", state.temp_c), Color::srgb(0.98, 0.42, 0.28)),
+                    None => (format!("{:.0}C exterieur - {label}", state.temp_c), c),
+                }
             }
             HudText::Power => {
                 let c = if state.grid_ok { TEXT_MAIN } else { Color::srgb(0.98, 0.42, 0.28) };

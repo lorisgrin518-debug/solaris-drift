@@ -13,6 +13,7 @@ mod fauna;
 mod figures;
 mod food;
 mod food_ui;
+mod heatwave;
 mod hud;
 mod icons;
 mod industry;
@@ -110,6 +111,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
-        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin, nav::NavPlugin))
+        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin, nav::NavPlugin, heatwave::HeatWavePlugin))
         .run();
 }
