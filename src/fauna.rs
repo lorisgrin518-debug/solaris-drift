@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use rand::Rng;
 
-use crate::buildings::{BuildStatus, Building};
+use crate::buildings::{blocks_way, BuildStatus, Building};
 use crate::colonists::Colonist;
 use crate::map::MapLayout;
 use crate::research::Species;
@@ -297,16 +297,31 @@ fn update_hostiles(
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
     let mut rng = rand::thread_rng();
+    let barriers: Vec<(Entity, Vec3, f32)> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.kind.is_barrier() && b.status == BuildStatus::Built)
+        .map(|(e, b, t)| (e, t.translation, b.turn))
+        .collect();
 
     for (ent, mut h, mut tr) in &mut hostiles {
         h.attack_cd = (h.attack_cd - dt).max(0.0);
+        let (kind, here) = (h.kind, tr.translation);
+        // Mur ou clôture qui coupe la route ; la guêpe passe au-dessus
+        let blocked = |goal: Vec3, reach: f32| {
+            barriers.iter().filter(|_| kind != HostileKind::Wasp).find(|(_, p, turn)| blocks_way(*p, *turn, here, goal, reach)).copied()
+        };
+        // Au sol et sans projectile, impossible d'atteindre un guetteur en haut de sa tour
+        let climbs = matches!(kind, HostileKind::Wasp | HostileKind::Spitter);
+        let in_reach = |c: &Colonist| c.is_present() && (climbs || !c.on_watch());
 
         // Si un colon est à portée, la créature peut l'attaquer
         let strike = if h.kind == HostileKind::Spitter { 9.0 } else { 4.2 };
         if h.attack_cd <= 0.0 {
             if let Some((mut col, ctr)) = colonists
                 .iter_mut()
-                .find(|(c, ctr)| c.is_present() && ctr.translation.distance(tr.translation) < strike)
+                .find(|(c, ctr)| {
+                    in_reach(c) && ctr.translation.distance(here) < strike && (kind == HostileKind::Spitter || blocked(ctr.translation, strike).is_none())
+                })
             {
                 let dmg = h.dmg * col.armor.dmg_mult() * col.mods().damage_taken;
                 col.health = (col.health - dmg).max(0.0);
@@ -331,10 +346,25 @@ fn update_hostiles(
         // Elle se retourne contre les défenseurs proches avant de s'en prendre aux bâtiments
         let rival = colonists
             .iter()
-            .filter(|(c, _)| c.is_present())
+            .filter(|(c, _)| in_reach(c))
             .map(|(_, t)| t.translation)
             .filter(|p| p.distance(tr.translation) < PROVOKED_WITHIN)
             .min_by(|a, b| a.distance(tr.translation).total_cmp(&b.distance(tr.translation)));
+        let nearest_building = buildings
+            .iter()
+            .filter(|(_, b, _)| b.status != BuildStatus::Ruined && !b.kind.is_barrier())
+            .min_by(|(_, _, a), (_, _, b)| a.translation.distance(here).total_cmp(&b.translation.distance(here)))
+            .map(|(_, _, t)| t.translation);
+        if let Some((wall, spot, _)) = rival.or(nearest_building).and_then(|goal| blocked(goal, 1.2 + girth(kind))) {
+            // Elle s'acharne sur ce qui lui barre la route
+            face(&mut tr, spot, dt);
+            if h.attack_cd <= 0.0 {
+                dmg_ev.send(DamageBuildingEvent { target: wall, amount: h.dmg, from: here });
+                vfx_ev.send(SpawnVfxEvent::Spark { pos: spot + Vec3::Y, color: Color::srgb(1.0, 0.65, 0.2) });
+                h.attack_cd = 1.25;
+            }
+            continue;
+        }
         if let Some(goal) = rival {
             face(&mut tr, goal, dt);
             if goal.distance(tr.translation) > strike * 0.75 {
@@ -343,9 +373,10 @@ fn update_hostiles(
             continue;
         }
 
+        // Un mur n'est pas un but : on ne s'y attaque que s'il barre la route
         let target = buildings
             .iter()
-            .filter(|(_, b, _)| b.status != BuildStatus::Ruined)
+            .filter(|(_, b, _)| b.status != BuildStatus::Ruined && !b.kind.is_barrier())
             .min_by(|(_, _, a), (_, _, b)| {
                 a.translation.distance(tr.translation).total_cmp(&b.translation.distance(tr.translation))
             });

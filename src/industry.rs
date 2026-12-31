@@ -174,40 +174,47 @@ struct GoalStep(Good, bool);
 #[derive(Component)]
 struct GoodStock(Good);
 
-fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+pub fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (Text::new(value), TextFont { font_size: size, ..default() }, TextColor(color))
+}
+
+/// Rangée « nom, détail, moins, nombre, plus ».
+pub fn stepper<B: Component>(panel: &mut ChildBuilder, name: &str, label: impl Bundle, count: impl Bundle, step: impl Fn(bool) -> B) {
+    let button = |more: bool| {
+        (
+            Button,
+            step(more),
+            Node { width: Val::Px(26.0), padding: UiRect::vertical(Val::Px(4.0)), justify_content: JustifyContent::Center, ..default() },
+            BackgroundColor(BG_BTN),
+            BorderRadius::all(Val::Px(5.0)),
+        )
+    };
+    panel
+        .spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() })
+        .with_children(|row| {
+            row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|c| {
+                c.spawn(text(name, 12.5, Color::WHITE));
+                c.spawn(label);
+            });
+            row.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).with_children(|c| {
+                c.spawn(button(false)).with_children(|b| {
+                    b.spawn(text("-", 13.0, Color::WHITE));
+                });
+                c.spawn(Node { width: Val::Px(66.0), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
+                    n.spawn(count);
+                });
+                c.spawn(button(true)).with_children(|b| {
+                    b.spawn(text("+", 13.0, Color::WHITE));
+                });
+            });
+        });
 }
 
 pub fn spawn_goods(panel: &mut ChildBuilder) {
     panel.spawn(text("Materiaux a garder en stock (Four, Etabli)", 11.5, TEXT_GOLD));
     for good in Good::ALL {
-        panel
-            .spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() })
-            .with_children(|row| {
-                row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|c| {
-                    c.spawn(text(good.name(), 12.5, Color::WHITE));
-                    c.spawn(text(good.recipe_label(), 10.5, TEXT_MUTED));
-                });
-                row.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).with_children(|c| {
-                    for more in [false, true] {
-                        if more {
-                            c.spawn(Node { width: Val::Px(66.0), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
-                                n.spawn((GoodStock(good), text("", 12.5, TEXT_MAIN)));
-                            });
-                        }
-                        c.spawn((
-                            Button,
-                            GoalStep(good, more),
-                            Node { width: Val::Px(26.0), padding: UiRect::vertical(Val::Px(4.0)), justify_content: JustifyContent::Center, ..default() },
-                            BackgroundColor(BG_BTN),
-                            BorderRadius::all(Val::Px(5.0)),
-                        ))
-                        .with_children(|b| {
-                            b.spawn(text(if more { "+" } else { "-" }, 13.0, Color::WHITE));
-                        });
-                    }
-                });
-            });
+        let label = text(good.recipe_label(), 10.5, TEXT_MUTED);
+        stepper(panel, good.name(), label, (GoodStock(good), text("", 12.5, TEXT_MAIN)), |more| GoalStep(good, more));
     }
 }
 

@@ -5,7 +5,7 @@ use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
-use crate::buildings::{spawn_building, Building};
+use crate::buildings::{spawn_building, Building, snap_barrier};
 use crate::colonists::{Away, Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
 use crate::state::{
@@ -185,7 +185,9 @@ fn ray_ground(windows: &Query<&Window>, cams: &Query<(&Camera, &GlobalTransform)
 fn update_build_ghost(
     windows: Query<&Window>,
     cams: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut sel: ResMut<Selection>,
+    buildings: Query<(&Building, &Transform), Without<BuildGhost>>,
     mut ghost: Query<(&mut Transform, &mut Visibility), With<BuildGhost>>,
 ) {
     sel.cursor_world = ray_ground(&windows, &cams);
@@ -194,6 +196,18 @@ fn update_build_ghost(
         tr.translation = pos + Vec3::Y * 0.15;
         let s = kind.radius() / 1.8;
         tr.scale = Vec3::new(s, 1.0, s);
+        tr.rotation = Quat::IDENTITY;
+        if kind.is_barrier() {
+            if keys.just_pressed(KeyCode::KeyR) {
+                sel.build_turn = (sel.build_turn + std::f32::consts::FRAC_PI_4) % std::f32::consts::PI;
+            }
+            let lines = buildings.iter().filter(|(b, _)| b.kind.is_barrier()).map(|(b, t)| (t.translation, b.turn));
+            let pos = snap_barrier(pos, sel.build_turn, lines);
+            sel.cursor_world = Some(pos);
+            tr.translation = pos + Vec3::Y * 0.15;
+            tr.scale.z = 0.16;
+            tr.rotation = Quat::from_rotation_y(sel.build_turn);
+        }
         *vis = Visibility::Visible;
     } else {
         *vis = Visibility::Hidden;
@@ -240,6 +254,7 @@ fn handle_world_clicks(
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
     buildings: Query<(Entity, &Transform), With<Building>>,
+    barriers: Query<(&Building, &Transform)>,
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
     nests: Query<(Entity, &Transform), With<AlienNest>>,
     monoliths: Query<(Entity, &Transform), With<Monolith>>,
@@ -252,11 +267,19 @@ fn handle_world_clicks(
     // --- CLIC GAUCHE : poser bâtiment OU sélectionner ---
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(kind) = sel.build_mode {
-            if state.can_build(kind) {
+            let spot = sel.cursor_world.unwrap_or(hit);
+            if kind.is_barrier() && barriers.iter().any(|(b, t)| b.kind.is_barrier() && b.turn == sel.build_turn && t.translation.distance(spot) < 1.0) {
+                state.log("Il y a deja un mur ici.");
+            } else if state.can_build(kind) {
                 state.pay_for(kind);
-                spawn_building(&mut commands, &shared, kind, hit.x, hit.z, false);
+                // Un mur se pose là où l'aperçu s'est aligné, puis on enchaîne avec le suivant
+                let (spot, turn) = if kind.is_barrier() { (spot, sel.build_turn) } else { (hit, 0.0) };
+                let e = spawn_building(&mut commands, &shared, kind, spot.x, spot.z, false);
+                commands.entity(e).entry::<Building>().and_modify(move |mut b| b.turn = turn);
                 state.log(format!("Chantier {} lance.", kind.name()));
-                sel.build_mode = None;
+                if !kind.is_barrier() {
+                    sel.build_mode = None;
+                }
             } else {
                 state.log("Ressources insuffisantes pour ce batiment.");
             }

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::expedition::Expeditions;
 use crate::food::Pantry;
+use crate::armory::Orders;
 use crate::industry::Goods;
 use crate::research::{Research, Species, Tech, Topic};
 
@@ -51,6 +52,8 @@ pub enum BuildingType {
     Leisure,
     Furnace,
     Bench,
+    Fence,
+    Watchtower,
 }
 
 /// Onglets du menu de construction.
@@ -83,7 +86,7 @@ impl BuildCategory {
             Self::Energy => &[Solar, Battery],
             Self::Supplies => &[Condenser, Field, Farm, Kitchen],
             Self::Production => &[Lab, Furnace, Bench, Workshop, Medbay, Collector],
-            Self::Defense => &[Wall, Turret, Absorber],
+            Self::Defense => &[Fence, Wall, Watchtower, Turret, Absorber],
         }
     }
 }
@@ -100,6 +103,8 @@ impl BuildingType {
             Self::Depot => "Depot",
             Self::Collector => "Collecteur",
             Self::Wall => "Mur basalte",
+            Self::Fence => "Cloture",
+            Self::Watchtower => "Tour de guet",
             Self::Turret => "Tourelle",
             Self::Absorber => "Absorbeur",
             Self::Farm => "Ombriere",
@@ -126,13 +131,15 @@ impl BuildingType {
             Self::Campfire => "Remonte le moral la nuit",
             Self::Depot => "Stockage : +150 max par ressource",
             Self::Collector => "Science + cristaux + 6W (bruyant)",
-            Self::Wall => "Bloque la faune hostile",
+            Self::Wall => "Arrete les creatures au sol, 2 fois plus solide qu'une cloture",
+            Self::Fence => "Arrete les creatures au sol tant qu'elle tient",
+            Self::Watchtower => "Un tireur y monte pendant une attaque : il voit loin et reste hors d'atteinte des creatures au sol",
             Self::Turret => "Defense auto contre la faune (6W)",
             Self::Absorber => "Reduit la Resonance du desert (5W)",
             Self::Farm => "Produit 1 ration toutes les 2 heures, sans travail",
             Self::Kitchen => "Un colon y cuisine les plats demandes dans Fabriquer (3W)",
             Self::Medbay => "Soigne les colons blesses (4W)",
-            Self::Workshop => "Permet de fabriquer kits, armes, armures (5W)",
+            Self::Workshop => "Un colon y fabrique les armes, armures et kits commandes dans Fabriquer",
             Self::Lab => "Un colon y etudie especes et projets (bouton Recherche)",
             Self::Room => "Un lit prive pour un seul colon (moral +10)",
             Self::Table => "L'equipage vient y manger (moral +5)",
@@ -155,6 +162,8 @@ impl BuildingType {
             Self::Depot => (10.0, 10.0, 0.0, 0.0),
             Self::Collector => (0.0, 0.0, 8.0, 0.0),
             Self::Wall => (0.0, 6.0, 0.0, 0.0),
+            Self::Fence => (3.0, 0.0, 0.0, 0.0),
+            Self::Watchtower => (18.0, 8.0, 0.0, 0.0),
             Self::Turret => (0.0, 0.0, 0.0, 0.0),
             Self::Absorber => (0.0, 0.0, 15.0, 0.0),
             Self::Farm => (10.0, 0.0, 0.0, 10.0),
@@ -186,6 +195,8 @@ impl BuildingType {
     pub fn max_hp(self) -> f32 {
         match self {
             Self::Wall => 260.0,
+            Self::Fence => 120.0,
+            Self::Watchtower => 150.0,
             Self::Depot => 150.0,
             Self::Shelter => 120.0,
             Self::Turret => 110.0,
@@ -214,18 +225,23 @@ impl BuildingType {
     pub fn power_use(self) -> f32 {
         match self {
             Self::Turret => 6.0,
-            Self::Workshop | Self::Absorber => 5.0,
+            Self::Absorber => 5.0,
             Self::Condenser | Self::Medbay | Self::Bench => 4.0,
             Self::Kitchen => 3.0,
             _ => 0.0,
         }
     }
 
+    /// Arrête les créatures au sol ; se tourne et s'aligne en ligne.
+    pub fn is_barrier(self) -> bool {
+        matches!(self, Self::Fence | Self::Wall)
+    }
+
     pub fn radius(self) -> f32 {
         match self {
             Self::Shelter | Self::Depot | Self::Farm | Self::Field => 2.0,
             Self::Furnace => 1.6,
-            Self::Wall | Self::Workshop | Self::Bench | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
+            Self::Wall | Self::Fence | Self::Watchtower | Self::Workshop | Self::Bench | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
             _ => 1.3,
@@ -281,6 +297,9 @@ pub struct ColonyState {
     pub pantry: Pantry,
     #[serde(default)]
     pub goods: Goods,
+    /// Armes, armures et kits commandés à l'Atelier.
+    #[serde(default)]
+    pub orders: Orders,
     /// Épaves vidées jusqu'ici.
     #[serde(default)]
     pub wrecks: u32,
@@ -334,6 +353,7 @@ impl Default for ColonyState {
             meat: 0.0,
             pantry: Pantry::default(),
             goods: Goods::default(),
+            orders: Orders::default(),
             wrecks: 0,
             meds: 2,
             science: 0.0,
@@ -417,6 +437,9 @@ impl ColonyState {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WeaponKind {
+    Knife,
+    Spear,
+    Bow,
     LaserPistol,
     PlasmaRifle,
 }
@@ -424,20 +447,46 @@ pub enum WeaponKind {
 impl WeaponKind {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Knife => "Couteau",
+            Self::Spear => "Lance",
+            Self::Bow => "Arc",
             Self::LaserPistol => "Pistolet laser",
             Self::PlasmaRifle => "Fusil a plasma",
         }
     }
     pub fn dmg(self) -> f32 {
         match self {
+            Self::Knife => 8.0,
+            Self::Spear => 16.0,
+            Self::Bow => 12.0,
             Self::LaserPistol => 14.0,
             Self::PlasmaRifle => 28.0,
         }
     }
     pub fn range(self) -> f32 {
         match self {
+            Self::Knife => 2.6,
+            Self::Spear => 3.6,
+            Self::Bow => 12.0,
             Self::LaserPistol => 11.0,
             Self::PlasmaRifle => 16.5,
+        }
+    }
+    /// Se bat au contact.
+    pub fn is_melee(self) -> bool {
+        matches!(self, Self::Knife | Self::Spear)
+    }
+    /// De la moins bonne à la meilleure.
+    pub fn rank(self) -> i32 {
+        self as i32
+    }
+    /// Ce que l'on voit d'un coup porté.
+    pub fn effects(self, from: Vec3, to: Vec3) -> Vec<SpawnVfxEvent> {
+        let color = if self == Self::PlasmaRifle { Color::srgb(0.22, 0.95, 1.0) } else { Color::srgb(1.0, 0.80, 0.25) };
+        match self {
+            Self::Knife | Self::Spear => vec![SpawnVfxEvent::Spark { pos: to, color: Color::srgb(0.85, 0.42, 0.30) }],
+            Self::Bow => vec![SpawnVfxEvent::Arrow { from, to }],
+            Self::LaserPistol | Self::PlasmaRifle => vec![SpawnVfxEvent::Laser { from, to, color }, SpawnVfxEvent::Spark { pos: to, color }],
         }
     }
 }
@@ -532,6 +581,8 @@ pub enum CrewTab {
 #[derive(Resource, Default)]
 pub struct Selection {
     pub build_mode: Option<BuildingType>,
+    /// Orientation du prochain mur ou de la prochaine clôture.
+    pub build_turn: f32,
     pub selected: Option<SelectedKind>,
     pub cursor_world: Option<Vec3>,
     pub crafting_open: bool,
@@ -559,5 +610,6 @@ pub struct TriggerRaidEvent {
 pub enum SpawnVfxEvent {
     Laser { from: Vec3, to: Vec3, color: Color },
     Spark { pos: Vec3, color: Color },
+    Arrow { from: Vec3, to: Vec3 },
     MovePing { pos: Vec3 },
 }

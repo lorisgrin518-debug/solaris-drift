@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::armory::Gear;
 use crate::state::BuildingType;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -138,12 +139,13 @@ pub enum Tech {
     MetalRefining,
     Electronics,
     CpuAssembly,
+    PlasmaWeapons,
 }
 
 impl Tech {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Construction, Self::Fortifications, Self::Weaponsmithing, Self::MetalRefining, Self::ElectricGrid, Self::Electronics,
-        Self::CpuAssembly, Self::Turrets, Self::SolarPanels, Self::EnergyStorage, Self::Crystals, Self::FirstAid, Self::ShadeFarming,
+        Self::CpuAssembly, Self::Turrets, Self::PlasmaWeapons, Self::SolarPanels, Self::EnergyStorage, Self::Crystals, Self::FirstAid, Self::ShadeFarming,
     ];
 
     pub fn name(self) -> &'static str {
@@ -161,6 +163,7 @@ impl Tech {
             Self::MetalRefining => "Affinage du metal",
             Self::Electronics => "Electronique",
             Self::CpuAssembly => "Assemblage de processeurs",
+            Self::PlasmaWeapons => "Armes a plasma",
         }
     }
 
@@ -168,8 +171,7 @@ impl Tech {
         use BuildingType::*;
         match self {
             Self::Construction => &[Room, Leisure],
-            Self::Fortifications => &[Wall],
-            Self::Weaponsmithing => &[Workshop],
+            Self::Fortifications => &[Watchtower, Wall],
             Self::ElectricGrid => &[Condenser, Kitchen],
             Self::SolarPanels => &[Solar],
             Self::EnergyStorage => &[Battery],
@@ -179,16 +181,15 @@ impl Tech {
             Self::Turrets => &[Turret],
             Self::MetalRefining => &[Furnace],
             Self::Electronics => &[Bench],
-            Self::CpuAssembly => &[],
+            Self::CpuAssembly | Self::Weaponsmithing | Self::PlasmaWeapons => &[],
         }
     }
 
     /// Ce que la technologie permet, en clair.
     pub fn grants(self) -> String {
-        if self == Self::CpuAssembly {
-            return "Processeur, a l'etabli electronique".into();
-        }
-        self.unlocks().iter().map(|b| b.name()).collect::<Vec<_>>().join(", ")
+        let gear = Gear::ALL.into_iter().filter(|g| g.tech() == Some(self)).map(Gear::name);
+        let cpu = (self == Self::CpuAssembly).then_some("Processeur, a l'etabli electronique");
+        self.unlocks().iter().map(|b| b.name()).chain(gear).chain(cpu).collect::<Vec<_>>().join(", ")
     }
 
     /// Heures de travail pour un chercheur moyen.
@@ -200,6 +201,7 @@ impl Tech {
             Self::Electronics => 12.0,
             Self::CpuAssembly => 16.0,
             Self::Turrets => 48.0,
+            Self::PlasmaWeapons => 24.0,
             _ => 8.0,
         }
     }
@@ -209,6 +211,7 @@ impl Tech {
             Self::SolarPanels => &[Self::ElectricGrid],
             Self::Electronics => &[Self::MetalRefining, Self::ElectricGrid],
             Self::EnergyStorage | Self::Crystals | Self::CpuAssembly => &[Self::Electronics],
+            Self::PlasmaWeapons => &[Self::Weaponsmithing, Self::Electronics],
             Self::Turrets => &[Self::Weaponsmithing, Self::MetalRefining, Self::ElectricGrid],
             _ => &[],
         }
@@ -530,7 +533,7 @@ mod tests {
         let r = Research::default();
         let known: Vec<_> = BuildCategory::ALL.iter().flat_map(|c| c.buildings()).filter(|b| r.allows(**b)).copied().collect();
         use BuildingType::*;
-        assert_eq!(known, [Shelter, Table, Campfire, Depot, Field, Lab]);
+        assert_eq!(known, [Shelter, Table, Campfire, Depot, Field, Lab, Workshop, Fence]);
         let mut all = Research::default();
         all.learn_every_tech();
         assert!(BuildCategory::ALL.iter().flat_map(|c| c.buildings()).all(|b| all.allows(*b)));

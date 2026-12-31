@@ -1,14 +1,12 @@
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
-use crate::buildings::Building;
-use crate::colonists::Colonist;
+use crate::armory::spawn_orders;
 use crate::food::Dish;
 use crate::food_ui::spawn_dishes;
 use crate::industry::spawn_goods;
 use crate::state::{
-    ActiveDilemma, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind, Selection, TriggerRaidEvent,
-    WeaponKind,
+    ActiveDilemma, AppScreen, ColonyState, Selection, TriggerRaidEvent,
 };
 
 pub struct UiExtrasPlugin;
@@ -28,21 +26,7 @@ impl Plugin for UiExtrasPlugin {
 #[derive(Component)]
 struct CraftingPanelRoot;
 #[derive(Component)]
-enum CraftAction {
-    CraftMedkit,
-    ForgePlasma,
-    ForgeArmor,
-    Close,
-}
-
-impl CraftAction {
-    fn required_building(&self) -> Option<BuildingType> {
-        match self {
-            Self::CraftMedkit | Self::ForgePlasma | Self::ForgeArmor => Some(BuildingType::Workshop),
-            Self::Close => None,
-        }
-    }
-}
+struct CloseCrafting;
 
 #[derive(Component)]
 struct DilemmaModalRoot;
@@ -103,41 +87,23 @@ fn setup_crafting_panel(mut commands: Commands) {
                 cols.spawn(column.clone()).with_children(spawn_goods);
                 cols.spawn(column).with_children(spawn_dishes);
             });
-            panel.spawn((
-                Text::new("Kits, armes et armures (Atelier alimente)"),
-                TextFont { font_size: 11.5, ..default() },
-                TextColor(TEXT_GOLD),
-            ));
-
-            let recipes = [
-                ("Fabriquer 1 Kit medical (6F 4C)", CraftAction::CraftMedkit),
-                ("Forger Fusil a plasma (16F 10C -> +100% degats)", CraftAction::ForgePlasma),
-                ("Forger Armure composite (14F 12R -> -45% degats)", CraftAction::ForgeArmor),
-                ("Fermer", CraftAction::Close),
-            ];
-            for (label, act) in recipes {
-                let is_close = matches!(act, CraftAction::Close);
-                panel
-                    .spawn((
-                        Button,
-                        act,
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-                            justify_content: JustifyContent::Center,
-                            ..default()
-                        },
-                        BackgroundColor(if is_close { BG_BTN } else { BG_ACCENT }),
-                        BorderRadius::all(Val::Px(6.0)),
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(label),
-                            TextFont { font_size: 12.5, ..default() },
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-            }
+            spawn_orders(panel);
+            panel
+                .spawn((
+                    Button,
+                    CloseCrafting,
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(BG_BTN),
+                    BorderRadius::all(Val::Px(6.0)),
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new("Fermer"), TextFont { font_size: 12.5, ..default() }, TextColor(Color::WHITE)));
+                });
         });
 }
 
@@ -152,100 +118,13 @@ fn sync_crafting_panel(
 }
 
 fn handle_craft_buttons(
-    mut state: ResMut<ColonyState>,
     mut sel: ResMut<Selection>,
-    mut colonists: Query<(Entity, &mut Colonist)>,
-    buildings: Query<&Building>,
-    mut btns: Query<(&Interaction, &CraftAction, &mut BackgroundColor), Changed<Interaction>>,
+    mut btns: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<CloseCrafting>)>,
 ) {
-    for (inter, act, mut bg) in &mut btns {
-        let is_close = matches!(act, CraftAction::Close);
-        match *inter {
-            Interaction::Pressed => {
-                if let Some(kind) = act.required_building() {
-                    if !buildings.iter().any(|b| b.kind == kind && b.efficiency() > 0.0) {
-                        state.log(format!("Il faut un batiment {} en etat et alimente.", kind.name()));
-                        continue;
-                    }
-                }
-                match act {
-                CraftAction::CraftMedkit => {
-                    if state.scrap >= 6.0 && state.crystal >= 4.0 {
-                        state.scrap -= 6.0;
-                        state.crystal -= 4.0;
-                        state.meds += 1;
-                        state.log("Infirmerie : +1 Kit medical fabrique.");
-                    } else {
-                        state.log("Ressources insuffisantes (6F, 4C).");
-                    }
-                }
-                CraftAction::ForgePlasma => {
-                    if state.scrap >= 16.0 && state.crystal >= 10.0 {
-                        let target = match sel.selected {
-                            Some(SelectedKind::Colonist(e)) => colonists.get_mut(e).ok(),
-                            _ => None,
-                        };
-                        let mut equipped = None;
-                        if let Some((_, mut c)) = target {
-                            if c.is_alive() && c.weapon != WeaponKind::PlasmaRifle {
-                                c.weapon = WeaponKind::PlasmaRifle;
-                                equipped = Some(c.name);
-                            }
-                        }
-                        if equipped.is_none() {
-                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.is_alive() && c.weapon != WeaponKind::PlasmaRifle) {
-                                c.weapon = WeaponKind::PlasmaRifle;
-                                equipped = Some(c.name);
-                            }
-                        }
-                        if let Some(name) = equipped {
-                            state.scrap -= 16.0;
-                            state.crystal -= 10.0;
-                            state.log(format!("{} equipe(e) d'un Fusil a plasma !", name));
-                        } else {
-                            state.log("Tout l'equipage a deja un Fusil a plasma.");
-                        }
-                    } else {
-                        state.log("Ressources insuffisantes (16F, 10C).");
-                    }
-                }
-                CraftAction::ForgeArmor => {
-                    if state.scrap >= 14.0 && state.stone >= 12.0 {
-                        let target = match sel.selected {
-                            Some(SelectedKind::Colonist(e)) => colonists.get_mut(e).ok(),
-                            _ => None,
-                        };
-                        let mut equipped = None;
-                        if let Some((_, mut c)) = target {
-                            if c.is_alive() && c.armor != ArmorKind::CompositeArmor {
-                                c.armor = ArmorKind::CompositeArmor;
-                                equipped = Some(c.name);
-                            }
-                        }
-                        if equipped.is_none() {
-                            if let Some((_, mut c)) = colonists.iter_mut().find(|(_, c)| c.is_alive() && c.armor != ArmorKind::CompositeArmor) {
-                                c.armor = ArmorKind::CompositeArmor;
-                                equipped = Some(c.name);
-                            }
-                        }
-                        if let Some(name) = equipped {
-                            state.scrap -= 14.0;
-                            state.stone -= 12.0;
-                            state.log(format!("{} equipe(e) d'une Armure composite !", name));
-                        } else {
-                            state.log("Tout l'equipage a deja une Armure composite.");
-                        }
-                    } else {
-                        state.log("Ressources insuffisantes (14F, 12R).");
-                    }
-                }
-                CraftAction::Close => {
-                    sel.crafting_open = false;
-                }
-                }
-            }
-            Interaction::Hovered => *bg = BackgroundColor(BG_BTN_HOVER),
-            Interaction::None => *bg = BackgroundColor(if is_close { BG_BTN } else { BG_ACCENT }),
+    for (inter, mut bg) in &mut btns {
+        *bg = BackgroundColor(if *inter == Interaction::None { BG_BTN } else { BG_BTN_HOVER });
+        if *inter == Interaction::Pressed {
+            sel.crafting_open = false;
         }
     }
 }

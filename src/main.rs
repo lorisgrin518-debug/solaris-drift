@@ -1,4 +1,5 @@
 mod animals;
+mod armory;
 mod atmosphere;
 mod awakening;
 mod buildings;
@@ -107,6 +108,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
-        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin))
+        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin))
         .run();
 }

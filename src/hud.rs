@@ -703,6 +703,8 @@ fn update_hud_text(
                     format!("{} : a debloquer avec la recherche \"{}\"", k.name(), tech.name())
                 } else if let Some(k) = hovered {
                     format!("{} : {}", k.name(), k.desc())
+                } else if let Some(k) = sel.build_mode.filter(|k| k.is_barrier()) {
+                    format!("{} : clic gauche pour poser, R pour tourner, clic droit pour finir", k.name())
                 } else if let Some(k) = sel.build_mode {
                     format!("{} : clic gauche au sol pour placer, clic droit pour annuler", k.name())
                 } else {

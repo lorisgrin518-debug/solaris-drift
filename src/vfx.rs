@@ -27,6 +27,7 @@ pub struct VfxItem {
 enum VfxKind {
     Laser,
     Spark,
+    Arrow,
     MovePing,
 }
 
@@ -56,6 +57,17 @@ fn spawn_vfx_system(
                     Mesh3d(meshes.add(Cylinder::new(0.055, len))),
                     MeshMaterial3d(mat),
                     Transform::from_translation(mid).with_rotation(rot),
+                ));
+            }
+            SpawnVfxEvent::Arrow { from, to } => {
+                let delta = to - from;
+                let life = (delta.length() / 38.0).max(0.08);
+                let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.42, 0.27, 0.15), ..default() });
+                commands.spawn((
+                    VfxItem { life, max_life: life, vel: delta / life, kind: VfxKind::Arrow },
+                    Mesh3d(meshes.add(Cylinder::new(0.022, 0.85))),
+                    MeshMaterial3d(mat),
+                    Transform::from_translation(from).with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.try_normalize().unwrap_or(Vec3::Y))),
                 ));
             }
             SpawnVfxEvent::Spark { pos, color } => {
@@ -117,6 +129,7 @@ fn update_vfx_items(
                 tr.scale.x = t;
                 tr.scale.z = t;
             }
+            VfxKind::Arrow => tr.translation += item.vel * dt,
             VfxKind::Spark => {
                 item.vel.y -= 13.0 * dt;
                 tr.translation += item.vel * dt;

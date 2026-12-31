@@ -111,6 +111,9 @@ struct Prop {
 enum PropKind {
     Pack,
     Pick,
+    Knife,
+    Spear,
+    Bow,
     Pistol,
     Rifle,
     Stool,
@@ -199,28 +202,56 @@ fn equip(
         }
         // Repère de la main : +Y vers les doigts, +Z vers le pouce, paume vers -X
         let grip = Transform::from_xyz(-0.03, 0.085, 0.0);
-        let mut hold = |kind: PropKind, pieces: &[(Vec3, Vec3, &Handle<StandardMaterial>)]| {
+        let mut hold = |kind: PropKind, pieces: &[(Vec3, Transform, &Handle<StandardMaterial>)]| {
             commands.entity(bone).with_children(|p| {
                 p.spawn((Prop { figure, kind }, grip, Visibility::Hidden)).with_children(|p| {
                     for (size, at, mat) in pieces {
-                        p.spawn((Mesh3d(meshes.add(Cuboid::from_size(*size))), MeshMaterial3d((*mat).clone()), Transform::from_translation(*at)));
+                        p.spawn((Mesh3d(meshes.add(Cuboid::from_size(*size))), MeshMaterial3d((*mat).clone()), *at));
                     }
                 });
             });
         };
         let v = Vec3::new;
+        let at = Transform::from_xyz;
         hold(PropKind::Pick, &[
-            (v(0.035, 0.035, 0.80), v(0.0, 0.0, 0.28), &shared.wood),
-            (v(0.045, 0.46, 0.05), v(0.0, 0.0, 0.66), &shared.scrap),
+            (v(0.035, 0.035, 0.80), at(0.0, 0.0, 0.28), &shared.wood),
+            (v(0.045, 0.46, 0.05), at(0.0, 0.0, 0.66), &shared.scrap),
         ]);
+        hold(PropKind::Knife, &[
+            (v(0.035, 0.045, 0.13), at(0.0, 0.0, 0.0), &shared.wood),
+            (v(0.012, 0.05, 0.24), at(0.0, 0.0, 0.18), &shared.scrap),
+        ]);
+        let tip = Quat::from_rotation_x(std::f32::consts::FRAC_PI_4);
+        hold(PropKind::Spear, &[
+            (v(0.035, 0.035, 1.75), at(0.0, 0.0, 0.25), &shared.wood),
+            (v(0.018, 0.10, 0.10), at(0.0, 0.0, 1.14).with_rotation(tip), &shared.scrap),
+            (v(0.016, 0.06, 0.26), at(0.0, 0.0, 1.20), &shared.scrap),
+            (v(0.05, 0.05, 0.09), at(0.0, 0.0, 1.04), &shared.crystal),
+        ]);
+        // Arc : deux branches courbées vers l'archer, corde et flèche encochée
+        let curve = |t: f32| Vec3::new(0.0, 0.04 - 0.26 * t * t, 0.72 * t);
+        let mut bow = Vec::new();
+        for i in -5..5 {
+            let (a, b) = (curve(i as f32 / 5.0), curve((i + 1) as f32 / 5.0));
+            let thick = 0.045 - 0.0035 * (i as f32 + 0.5).abs();
+            bow.push((
+                v(thick, thick, a.distance(b) + 0.01),
+                Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::Z, (b - a).normalize())),
+                &shared.wood,
+            ));
+        }
+        bow.push((v(0.008, 0.008, 1.44), at(0.0, -0.22, 0.0), &shared.scrap));
+        bow.push((v(0.014, 0.72, 0.014), at(0.0, 0.14, 0.03), &shared.wood));
+        bow.push((v(0.012, 0.09, 0.05), at(0.0, 0.52, 0.03), &shared.scrap));
+        hold(PropKind::Bow, &bow);
         hold(PropKind::Pistol, &[
-            (v(0.03, 0.045, 0.12), v(0.0, 0.0, 0.0), &shared.wood),
-            (v(0.04, 0.24, 0.05), v(0.0, 0.09, 0.075), &shared.scrap),
+            (v(0.03, 0.045, 0.12), at(0.0, 0.0, 0.0), &shared.wood),
+            (v(0.04, 0.24, 0.05), at(0.0, 0.09, 0.075), &shared.scrap),
         ]);
         hold(PropKind::Rifle, &[
-            (v(0.03, 0.045, 0.12), v(0.0, 0.0, 0.0), &shared.wood),
-            (v(0.055, 0.66, 0.08), v(0.0, 0.14, 0.085), &shared.scrap),
-            (v(0.03, 0.34, 0.03), v(0.0, 0.26, 0.14), &shared.crystal),
+            (v(0.03, 0.045, 0.12), at(0.0, 0.0, 0.0), &shared.wood),
+            (v(0.055, 0.66, 0.08), at(0.0, 0.14, 0.085), &shared.scrap),
+            (v(0.03, 0.34, 0.03), at(0.0, 0.26, 0.14), &shared.crystal),
         ]);
     }
 }
@@ -259,14 +290,20 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
         return Gesture::Sleep;
     }
     // Le temps de recharge ne court que juste après un tir
+    let armed = match (c.weapon.is_melee(), c.fire_cd > 0.0) {
+        (true, true) => Gesture::Swing,
+        (true, false) => Gesture::Idle,
+        (false, _) => Gesture::Aim,
+    };
     if c.fire_cd > 0.0 {
-        return Gesture::Aim;
+        return armed;
     }
     match c.status {
-        "Extrait" | "Attaque nid" | "Casse tout" => Gesture::Swing,
+        "Extrait" | "Casse tout" => Gesture::Swing,
+        "Attaque nid" if c.weapon.is_melee() => Gesture::Swing,
         "Recolte (ordre)" if mining => Gesture::Swing,
         "Recolte (ordre)" | "Cueille" | "Recolte le champ" | "Seme" | "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
-        "Chasse" | "Poste defensif" | "Defend la base" => Gesture::Aim,
+        "Chasse" | "Poste defensif" | "Defend la base" | "Fait le guet" | "Attaque nid" => armed,
         "Etudie" | "Cuisine" | "Fabrique" | "Active monolithe" | "Devore tout" => Gesture::Handle,
         "Se detend" | "S'isole" => Gesture::Sit,
         "Rejoint le feu" => Gesture::Talk,
@@ -451,15 +488,23 @@ fn play(
 /// Un peu moins que la durée de `Death01`, pour finir la chute normalement.
 const FALL_SECS: f32 = 2.35;
 
+/// L'arme sort dès que le danger approche, et se range après.
+fn in_arms(c: &Colonist) -> bool {
+    c.fire_cd > 0.0 || matches!(c.status, "Chasse" | "Poste defensif" | "Defend la base" | "Attaque nid" | "Fait le guet" | "Rejoint la tour")
+}
+
 fn show_props(figures: Query<&Figure>, crew: Query<&Colonist>, mut props: Query<(&Prop, &mut Visibility)>) {
     for (prop, mut vis) in &mut props {
         let Ok(f) = figures.get(prop.figure) else { continue };
-        let rifle = crew.get(f.owner).is_ok_and(|c| c.weapon == WeaponKind::PlasmaRifle);
+        let weapon = crew.get(f.owner).ok().filter(|c| c.is_alive() && in_arms(c)).map(|c| c.weapon);
         let shown = match prop.kind {
             PropKind::Pack => f.gesture != Gesture::Sleep,
-            PropKind::Pick => f.gesture == Gesture::Swing,
-            PropKind::Pistol => f.gesture == Gesture::Aim && !rifle,
-            PropKind::Rifle => f.gesture == Gesture::Aim && rifle,
+            PropKind::Pick => f.gesture == Gesture::Swing && weapon.is_none(),
+            PropKind::Knife => weapon == Some(WeaponKind::Knife),
+            PropKind::Spear => weapon == Some(WeaponKind::Spear),
+            PropKind::Bow => weapon == Some(WeaponKind::Bow),
+            PropKind::Pistol => weapon == Some(WeaponKind::LaserPistol),
+            PropKind::Rifle => weapon == Some(WeaponKind::PlasmaRifle),
             PropKind::Stool => f.gesture == Gesture::Sit,
         };
         vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
@@ -528,6 +573,9 @@ mod tests {
         assert_eq!(gesture_for(&c, 0.0, true), Gesture::Swing);
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Kneel);
         c.fire_cd = 1.0;
+        c.weapon = WeaponKind::Spear;
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Swing);
+        c.weapon = WeaponKind::Bow;
         assert_eq!(gesture_for(&c, 0.0, true), Gesture::Aim);
         c.status = "Dort (abri)";
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Sleep);

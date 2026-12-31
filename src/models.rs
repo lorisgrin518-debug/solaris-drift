@@ -14,7 +14,7 @@ impl Plugin for ModelsPlugin {
     }
 }
 
-const LISTS: [(BuildingType, &str, &str); 22] = [
+const LISTS: [(BuildingType, &str, &str); 24] = [
     (BuildingType::Depot, "depot", include_str!("../assets/batiments/Depot.json")),
     (BuildingType::Shelter, "shelter", include_str!("../assets/batiments/Shelter.json")),
     (BuildingType::Solar, "solar", include_str!("../assets/batiments/Solar.json")),
@@ -37,6 +37,8 @@ const LISTS: [(BuildingType, &str, &str); 22] = [
     (BuildingType::Leisure, "leisure", include_str!("../assets/batiments/Leisure.json")),
     (BuildingType::Furnace, "furnace", include_str!("../assets/batiments/Furnace.json")),
     (BuildingType::Bench, "bench", include_str!("../assets/batiments/Bench.json")),
+    (BuildingType::Fence, "fence", include_str!("../assets/batiments/Fence.json")),
+    (BuildingType::Watchtower, "watchtower", include_str!("../assets/batiments/Watchtower.json")),
 ];
 const DECOR: [(&str, &str); 43] = [
     ("epave", include_str!("../assets/decor/Epave.json")),

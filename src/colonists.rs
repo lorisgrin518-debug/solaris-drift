@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 
+use crate::armory::{fill_order, next_order, trim_orders, Gear};
 use crate::industry::{make, next_good, search_wreck, Good};
-use crate::buildings::{BuildStatus, Building, BuildingPart};
+use crate::buildings::{BuildStatus, Building, BuildingPart, PERCH};
 use crate::fauna::{bring_down, HostileCreature, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
@@ -100,6 +101,9 @@ pub struct Colonist {
     /// Bureau, four ou établi occupé : un seul colon par poste.
     #[serde(skip)]
     station: Option<Entity>,
+    /// En haut d'une tour de guet.
+    #[serde(skip)]
+    on_watch: bool,
     pub away: Away,
     /// Numéro du portrait.
     pub face: usize,
@@ -136,7 +140,7 @@ impl Colonist {
             post,
             order: ColonistOrder::Auto,
             status: "Pret",
-            weapon: WeaponKind::LaserPistol,
+            weapon: WeaponKind::Knife,
             armor: ArmorKind::Suit,
             injured: false,
             deprived: false,
@@ -155,6 +159,7 @@ impl Colonist {
             bed: None,
             in_the_dark: false,
             station: None,
+            on_watch: false,
             away: Away::Here,
             face: 0,
         }
@@ -278,11 +283,24 @@ impl Colonist {
 
     /// Capable de défendre la base : ni gravement atteint, ni inapte au combat.
     fn fit_to_fight(&self) -> bool {
-        self.health >= 40.0 && self.skills.can(Skill::Combat)
+        self.health >= 40.0 && self.can_fight()
+    }
+
+    pub fn can_fight(&self) -> bool {
+        self.skills.can(Skill::Combat)
+    }
+
+    pub fn combat_level(&self) -> i32 {
+        self.skills.level(Skill::Combat).into()
+    }
+
+    pub fn on_watch(&self) -> bool {
+        self.on_watch
     }
 
     pub fn attack_range(&self) -> f32 {
-        self.weapon.range() * self.mods().range
+        let sight = if self.weapon.is_melee() { 1.0 } else { self.mods().range };
+        self.weapon.range() * sight * if self.on_watch { WATCH_SIGHT } else { 1.0 }
     }
 
     pub fn attack_damage(&self) -> f32 {
@@ -439,6 +457,11 @@ pub fn profiles() -> Vec<Profile> {
     ]
 }
 
+/// D'en haut, on tire plus loin.
+const WATCH_SIGHT: f32 = 1.4;
+/// Distance à laquelle un tireur rejoint une tour libre.
+const WATCH_WALK: f32 = 30.0;
+
 /// Lits d'un abri.
 pub const SHELTER_BEDS: usize = 2;
 
@@ -450,10 +473,16 @@ fn spawn_colonists(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let best = (0..STARTING_CREW).max_by_key(|i| profiles()[*i].skills.level(Skill::Combat)).unwrap_or(0);
     for (i, profile) in profiles().into_iter().take(STARTING_CREW).enumerate() {
         let a = i as f32 * 1.57;
         let pos = ground_pos(a.cos() * 3.5, a.sin() * 3.5 - 2.5, 0.0);
-        spawn_colonist(&mut commands, &mut meshes, &mut materials, profile, i, pos);
+        // Un seul pistolet a survécu au crash : il va à qui sait s'en servir
+        let armed = i == best;
+        let e = spawn_colonist(&mut commands, &mut meshes, &mut materials, profile, i, pos);
+        if armed {
+            commands.entity(e).entry::<Colonist>().and_modify(|mut c| c.weapon = WeaponKind::LaserPistol);
+        }
     }
 }
 
@@ -575,6 +604,13 @@ fn update_colonists(
         colonists.iter().filter(|(_, c, _)| c.needs_medkit()).map(|(e, _, t)| (e, t.translation)).collect()
     };
     let mut treated: Vec<(Entity, f32)> = Vec::new();
+    let mut forged: Vec<Gear> = Vec::new();
+    trim_orders(&mut state, colonists.iter().map(|(_, c, _)| c));
+    let towers: Vec<(Entity, Vec3)> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.kind == BuildingType::Watchtower && b.efficiency() > 0.0)
+        .map(|(e, _, t)| (e, t.translation))
+        .collect();
 
     // Une chambre par colon : la sienne tant qu'elle tient debout, sinon la première libre
     let mut free: Vec<Entity> = rooms.iter().map(|(e, _)| *e).collect();
@@ -610,6 +646,10 @@ fn update_colonists(
     let mut stations: Vec<(Entity, Entity)> = colonists.iter().filter_map(|(e, c, _)| c.station.map(|s| (s, e))).collect();
     for (ent, mut c, mut tr) in &mut colonists {
         c.station = None;
+        if c.on_watch {
+            c.on_watch = false;
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z);
+        }
         if !c.is_alive() {
             if c.status != "Decede" {
                 c.status = "Decede";
@@ -750,6 +790,35 @@ fn update_colonists(
             }
         }
 
+        // Un tireur monte dans la tour libre la plus proche d'où il peut toucher la créature, ou qu'il doit garder en alerte
+        let on_guard = state.alert && c.order == ColonistOrder::Auto;
+        if (foe.is_some() || on_guard) && c.fit_to_fight() && !c.weapon.is_melee() {
+            let sight = c.weapon.range() * c.mods().range * WATCH_SIGHT;
+            let tower = towers
+                .iter()
+                .filter(|(e, p)| {
+                    p.distance(here) < WATCH_WALK
+                        && (on_guard || foe.is_some_and(|f| f.distance(*p) < sight))
+                        && !stations.iter().any(|(s, who)| s == e && *who != ent)
+                })
+                .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)));
+            if let Some(&(tower, spot)) = tower {
+                c.station = Some(tower);
+                stations.push((tower, ent));
+                c.set_job(None);
+                c.resting = false;
+                if spot.with_y(0.0).distance(tr.translation.with_y(0.0)) > 0.9 {
+                    c.status = "Rejoint la tour";
+                    move_toward(&mut tr, spot, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                } else {
+                    c.status = "Fait le guet";
+                    c.on_watch = true;
+                    tr.translation = spot + Vec3::Y * PERCH;
+                }
+                continue;
+            }
+        }
+
         if let Some(foe) = foe {
             let gap = foe.distance(here);
             if c.fit_to_fight() {
@@ -867,20 +936,7 @@ fn update_colonists(
                         c.work_timer += dt;
                         if c.work_timer >= 1.0 {
                             c.work_timer = 0.0;
-                            let laser_col = if c.weapon == WeaponKind::PlasmaRifle {
-                                Color::srgb(0.25, 0.95, 1.0)
-                            } else {
-                                Color::srgb(1.0, 0.78, 0.25)
-                            };
-                            vfx_ev.send(SpawnVfxEvent::Laser {
-                                from: tr.translation + Vec3::Y * 1.15,
-                                to: ntr.translation + Vec3::Y * 1.2,
-                                color: laser_col,
-                            });
-                            vfx_ev.send(SpawnVfxEvent::Spark {
-                                pos: ntr.translation + Vec3::Y * 1.2,
-                                color: laser_col,
-                            });
+                            vfx_ev.send_batch(c.weapon.effects(tr.translation + Vec3::Y * 1.15, ntr.translation + Vec3::Y * 1.2));
                             nest.hp = (nest.hp - c.attack_damage()).max(0.0);
                             c.practice(Skill::Combat, 2.0, &mut state);
                             if nest.hp <= 0.0 {
@@ -954,7 +1010,8 @@ fn update_colonists(
             if b.kind == BuildingType::Kitchen && b.efficiency() > 0.0 && next_dish(&state).is_some() {
                 offer(Job::Cook, b_ent, btr.translation);
             }
-            if free && b.efficiency() > 0.0 && next_good(&state, b.kind).is_some() {
+            let ordered = b.kind == BuildingType::Workshop && next_order(&state).is_some();
+            if free && b.efficiency() > 0.0 && (ordered || next_good(&state, b.kind).is_some()) {
                 offer(Job::Craft, b_ent, btr.translation);
             }
             let needs_build = b.status == BuildStatus::Blueprint;
@@ -1045,6 +1102,16 @@ fn update_colonists(
             let station = buildings.get(target).map(|(_, b, _)| b.kind);
             if tr.translation.distance(target_pos) > 2.4 {
                 move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+            } else if let Some(gear) = next_order(&state).filter(|_| station == Ok(BuildingType::Workshop)) {
+                c.work_timer += c.practice(Skill::Construction, work, &mut state);
+                c.progress = (c.work_timer / gear.work()).min(1.0);
+                if c.work_timer >= gear.work() {
+                    c.work_timer = 0.0;
+                    if let Some(gear) = fill_order(&mut state) {
+                        state.log(format!("{} a fabrique : {}.", c.name, gear.name()));
+                        forged.push(gear);
+                    }
+                }
             } else if let Some((kind, good)) = station.ok().and_then(|k| next_good(&state, k).map(|g| (k, g))) {
                 c.work_timer += c.practice(Skill::Construction, work, &mut state);
                 c.progress = (c.work_timer / good.work()).min(1.0);
@@ -1065,10 +1132,7 @@ fn update_colonists(
                     c.work_timer = 0.0;
                     // Un autre chasseur a pu l'abattre au même instant
                     if let Some((_, mut a, _)) = animals.get_mut(target).ok().filter(|(_, a, _)| a.hp > 0.0) {
-                        let color = Color::srgb(1.0, 0.78, 0.25);
-                        let to = target_pos + Vec3::Y * 0.7;
-                        vfx_ev.send(SpawnVfxEvent::Laser { from: tr.translation + Vec3::Y * 1.15, to, color });
-                        vfx_ev.send(SpawnVfxEvent::Spark { pos: to, color });
+                        vfx_ev.send_batch(c.weapon.effects(tr.translation + Vec3::Y * 1.15, target_pos + Vec3::Y * 0.7));
                         let damage = c.attack_damage() * state.research.damage_against(a.species);
                         a.hit(damage, target_pos, tr.translation);
                         c.practice(Skill::Combat, 2.0, &mut state);
@@ -1171,6 +1235,11 @@ fn update_colonists(
         }
     }
 
+    for gear in forged {
+        if let Some(name) = gear.give(colonists.iter_mut().map(|(_, c, _)| c)) {
+            state.log(format!("{name} recoit : {}.", gear.name()));
+        }
+    }
     for (patient, amount) in treated {
         if let Ok((_, mut c, _)) = colonists.get_mut(patient) {
             if state.meds > 0 && c.treat(amount) {
@@ -1290,11 +1359,6 @@ fn colonist_combat(
             .iter_mut()
             .find(|(_, h, htr)| h.hp > 0.0 && htr.translation.distance(ctr.translation) <= range)
         {
-            let col = if c.weapon == WeaponKind::PlasmaRifle {
-                Color::srgb(0.22, 0.95, 1.0)
-            } else {
-                Color::srgb(1.0, 0.80, 0.25)
-            };
             h.hp -= c.attack_damage() * state.research.damage_against(h.kind.species());
             c.practice(Skill::Combat, 2.0, &mut state);
             c.fire_cd = 1.05;
@@ -1302,15 +1366,7 @@ fn colonist_combat(
             if aim.distance(ctr.translation) > 0.1 {
                 ctr.look_at(aim, Vec3::Y);
             }
-            vfx_ev.send(SpawnVfxEvent::Laser {
-                from: ctr.translation + Vec3::Y * 1.15,
-                to: htr.translation + Vec3::Y * 0.7,
-                color: col,
-            });
-            vfx_ev.send(SpawnVfxEvent::Spark {
-                pos: htr.translation + Vec3::Y * 0.7,
-                color: col,
-            });
+            vfx_ev.send_batch(c.weapon.effects(ctr.translation + Vec3::Y * 1.15, htr.translation + Vec3::Y * 0.7));
             if h.hp <= 0.0 {
                 state.record_kill(h.kind.species());
                 state.crystal += 3.0;

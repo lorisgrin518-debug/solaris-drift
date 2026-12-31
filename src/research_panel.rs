@@ -125,7 +125,7 @@ fn sync_panel(
                     }
                 };
                 // En deux colonnes, pour ne pas recouvrir la barre du bas
-                let (first, rest) = content.techs.split_at(7);
+                let (first, rest) = content.techs.split_at(8);
                 cols.spawn(column.clone()).with_children(|c| {
                     c.spawn(text("Technologies (du temps de travail)", 13.0, TEXT_MAIN));
                     techs(c, first);

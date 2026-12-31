@@ -744,6 +744,143 @@ mod tests {
         assert!(s.goods.get(Good::Component) >= 2 && s.goods.get(Good::Cpu) >= 1 && s.can_build(BuildingType::Turret), "{:?}", s.goods);
     }
 
+    /// Partie calme avec un bâtiment posé, et l'équipage armé de `weapon`.
+    fn armed_camp(weapon: crate::state::WeaponKind) -> App {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.weapon = weapon;
+        }
+        app
+    }
+
+    #[test]
+    fn an_archer_climbs_the_tower_and_stays_out_of_reach() {
+        use crate::fauna::{spawn_hostile, HostileCreature, HostileKind};
+        use crate::state::{BuildingType, WeaponKind};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = armed_camp(WeaponKind::Bow);
+        app.world_mut().spawn((Building::built(BuildingType::Watchtower), Transform::from_xyz(0.0, 0.0, 9.0)));
+        app.world_mut().run_system_once(|mut c: Commands| { spawn_hostile(&mut c, HostileKind::Golem, Vec3::new(0.0, 0.0, 30.0)); }).unwrap();
+        let mut most = 0;
+        for _ in 0..60 {
+            run_hours(&mut app, 0.1);
+            let world = app.world_mut();
+            most = most.max(world.query::<&Colonist>().iter(world).filter(|c| c.on_watch()).count());
+        }
+        assert_eq!(most, 1, "un seul guetteur par tour");
+        let world = app.world_mut();
+        assert_eq!(world.query::<&HostileCreature>().iter(world).filter(|h| h.hp > 0.0).count(), 0);
+        for (c, t) in world.query::<(&Colonist, &Transform)>().iter(world) {
+            assert!(!c.on_watch() && (t.translation.y - crate::state::height_at(t.translation.x, t.translation.z)).abs() < 0.2, "{} est redescendu", c.name);
+        }
+    }
+
+    #[test]
+    fn a_fence_holds_ground_creatures_but_not_wasps() {
+        use crate::fauna::{spawn_hostile, HostileCreature, HostileKind};
+        use crate::state::{BuildingType, WeaponKind};
+        use bevy::ecs::system::RunSystemOnce;
+        let past = |kind: HostileKind| {
+            let mut app = armed_camp(WeaponKind::Knife);
+            let world = app.world_mut();
+            let crew: Vec<Entity> = world.query_filtered::<Entity, With<Colonist>>().iter(world).collect();
+            for e in crew {
+                world.despawn(e);
+            }
+            for x in -6..=6 {
+                world.spawn((Building::built(BuildingType::Fence), Transform::from_xyz(x as f32 * 3.3, 0.0, 14.0)));
+            }
+            world.run_system_once(move |mut c: Commands| { spawn_hostile(&mut c, kind, Vec3::new(0.0, 0.0, 24.0)); }).unwrap();
+            run_hours(&mut app, 1.5);
+            let world = app.world_mut();
+            let z = world.query::<(&HostileCreature, &Transform)>().iter(world).map(|(_, t)| t.translation.z).fold(f32::MAX, f32::min);
+            let hurt = world.query::<&Building>().iter(world).any(|b| b.kind == BuildingType::Fence && b.hp_ratio() < 1.0);
+            (z, hurt)
+        };
+        let (z, hurt) = past(HostileKind::Skitter);
+        assert!(z > 14.0 && hurt, "{z}");
+        let (z, hurt) = past(HostileKind::Wasp);
+        assert!(z < 14.0 && !hurt, "{z}");
+    }
+
+    #[test]
+    fn a_colonist_makes_the_spears_that_were_ordered() {
+        use crate::armory::{order, Gear};
+        use crate::state::{BuildingType, WeaponKind};
+        let mut app = armed_camp(WeaponKind::Knife);
+        let world = app.world_mut();
+        world.spawn((Building::built(BuildingType::Workshop), Transform::from_xyz(-8.0, 0.0, -8.0)));
+        let mut s = world.resource_mut::<ColonyState>();
+        s.scrap = 40.0;
+        for _ in 0..2 {
+            order(&mut s, Gear::Spear, true);
+        }
+        run_hours(&mut app, 12.0);
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Colonist>().iter(world).filter(|c| c.weapon == WeaponKind::Spear).count(), 2);
+    }
+
+    /// Vraie souris simulée : la caméra regarde droit vers le bas, le curseur est à `x` pixels du bord gauche.
+    #[test]
+    fn a_fence_line_is_laid_with_the_mouse_and_turned_with_r() {
+        use crate::camera::{BuildGhost, CameraPlugin, RtsCamera};
+        use crate::state::BuildingType;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::window::{PrimaryWindow, WindowCreated, WindowResized, WindowScaleFactorChanged};
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_event::<bevy::input::mouse::MouseWheel>()
+            .add_event::<bevy::input::mouse::MouseMotion>()
+            .add_event::<WindowCreated>()
+            .add_event::<WindowResized>()
+            .add_event::<WindowScaleFactorChanged>()
+            .init_resource::<bevy::render::camera::ManualTextureViews>()
+            .add_plugins(CameraPlugin);
+        let world = app.world_mut();
+        world.resource_mut::<ColonyState>().scrap = 100.0;
+        world.resource_mut::<Selection>().build_mode = Some(BuildingType::Fence);
+        let window = world.spawn((Window { resolution: (800.0_f32, 800.0).into(), ..default() }, PrimaryWindow)).id();
+        world.spawn((
+            Camera::default(),
+            PerspectiveProjection::default(),
+            GlobalTransform::from(Transform::from_xyz(0.0, 40.0, 20.0).looking_at(Vec3::new(0.0, 0.0, 20.0), Vec3::NEG_Z)),
+            Transform::default(),
+            RtsCamera { target: Vec3::ZERO, dist: 40.0, yaw: 0.0, pitch: 1.0 },
+        ));
+        world.run_system_once(bevy::render::camera::camera_system::<PerspectiveProjection>).unwrap();
+        world.spawn((BuildGhost, Transform::default(), Visibility::Hidden));
+        let mut click = |x: f32, turn: bool| {
+            app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::new(x, 400.0)));
+            if turn {
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+            }
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+            app.update();
+            let world = app.world_mut();
+            let mut line: Vec<_> = world.query::<(&Building, &Transform)>().iter(world).filter(|(b, _)| b.kind == BuildingType::Fence).map(|(b, t)| (t.translation.x, b.turn)).collect();
+            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+            (line, world.resource::<ColonyState>().scrap)
+        };
+        assert_eq!(click(400.0, false).0.len(), 1);
+        // 24 pixels par mètre environ : le second se colle au premier, un troisième clic au même endroit ne coûte rien
+        let (line, _) = click(490.0, false);
+        assert_eq!(line.len(), 2);
+        assert!((line[1].0 - line[0].0 - 2.0 * crate::buildings::BARRIER_HALF).abs() < 0.01, "{line:?}");
+        assert_eq!(click(490.0, false), (line, 94.0));
+        let (line, scrap) = click(650.0, true);
+        assert_eq!((line.len(), scrap), (3, 91.0));
+        assert!((line[2].1 - std::f32::consts::FRAC_PI_4).abs() < 0.001);
+    }
+
     #[test]
     fn only_one_colonist_works_at_a_desk() {
         use crate::research::{Tech, Topic};

@@ -41,6 +41,9 @@ pub struct Building {
     #[serde(with = "crate::save::vec2")]
     pub tilt: Vec2,
     pub shake: f32,
+    /// Orientation au sol, pour les murs et les clôtures.
+    #[serde(default)]
+    pub turn: f32,
     #[serde(skip, default = "never_hit")]
     pub last_hit: f32,
     pub turret_cd: f32,
@@ -63,6 +66,7 @@ impl Building {
             heat: 0.0,
             tilt: Vec2::ZERO,
             shake: 0.0,
+            turn: 0.0,
             last_hit: -99.0,
             turret_cd: 0.0,
         }
@@ -119,6 +123,38 @@ pub struct FallingDebris {
     pub spin: Vec3,
     pub life: f32,
 }
+
+/// Demi-longueur d'un mur ou d'une clôture.
+pub const BARRIER_HALF: f32 = 1.65;
+
+/// Colle le bout d'un mur au bout le plus proche d'un mur déjà posé, pour fermer une ligne sans trou.
+pub fn snap_barrier(pos: Vec3, turn: f32, others: impl Iterator<Item = (Vec3, f32)>) -> Vec3 {
+    let ends = |p: Vec3, turn: f32| {
+        let side = Quat::from_rotation_y(turn) * Vec3::X * BARRIER_HALF;
+        [p.with_y(0.0) + side, p.with_y(0.0) - side]
+    };
+    let mine = ends(pos, turn);
+    others
+        .flat_map(|(p, t)| ends(p, t))
+        .flat_map(|theirs| mine.map(|m| theirs - m))
+        .filter(|gap| gap.length() < 1.3)
+        .min_by(|a, b| a.length().total_cmp(&b.length()))
+        .map_or(pos, |gap| pos + gap)
+}
+
+/// Un mur tourné de `turn`, posé en `wall`, coupe-t-il le chemin à moins de `reach` ?
+pub fn blocks_way(wall: Vec3, turn: f32, from: Vec3, goal: Vec3, reach: f32) -> bool {
+    let local = |p: Vec3| Quat::from_rotation_y(-turn) * (p - wall).with_y(0.0);
+    let (a, b) = (local(from), local(goal));
+    if a.z * b.z >= 0.0 || a.z.abs() > reach {
+        return false;
+    }
+    let cross = a.x + (b.x - a.x) * a.z / (a.z - b.z);
+    cross.abs() <= BARRIER_HALF + 0.3
+}
+
+/// Hauteur du plancher de la tour de guet.
+pub const PERCH: f32 = 2.72;
 
 /// Surface surélevée sur laquelle on marche : demi-taille, puis hauteur au-dessus du pied du bâtiment.
 pub fn deck(kind: BuildingType) -> Option<(Vec2, f32)> {
@@ -317,7 +353,7 @@ fn update_buildings(
     for (ent, mut b, mut tr) in &mut buildings {
         b.shake = (b.shake - rdt * 1.5).max(0.0);
         tr.translation.y = footing(b.kind, tr.translation.x, tr.translation.z);
-        tr.rotation = Quat::from_euler(EulerRot::XYZ, b.tilt.x, 0.0, b.tilt.y);
+        tr.rotation = Quat::from_rotation_y(b.turn) * Quat::from_euler(EulerRot::XYZ, b.tilt.x, 0.0, b.tilt.y);
         if b.shake > 0.01 {
             tr.rotation *= Quat::from_rotation_z(rng.gen_range(-b.shake..b.shake) * 0.4);
         }
@@ -407,6 +443,29 @@ fn update_debris(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walls_line_up_end_to_end() {
+        let first = (Vec3::ZERO, 0.0);
+        let next = snap_barrier(Vec3::new(3.8, 0.0, 0.5), 0.0, [first].into_iter());
+        assert!(next.distance(Vec3::new(2.0 * BARRIER_HALF, 0.0, 0.0)) < 0.001, "{next}");
+        // À angle droit, le coin se ferme aussi
+        let turn = std::f32::consts::FRAC_PI_2;
+        let corner = snap_barrier(Vec3::new(2.0, 0.0, 1.9), turn, [first].into_iter());
+        assert!(corner.distance(Vec3::new(BARRIER_HALF, 0.0, BARRIER_HALF)) < 0.001, "{corner}");
+        let far = Vec3::new(12.0, 0.0, 0.0);
+        assert_eq!(snap_barrier(far, 0.0, [first].into_iter()), far);
+    }
+
+    #[test]
+    fn a_wall_only_blocks_what_crosses_it() {
+        let (from, goal) = (Vec3::new(0.0, 0.0, 1.5), Vec3::new(0.0, 0.0, -8.0));
+        assert!(blocks_way(Vec3::ZERO, 0.0, from, goal, 2.0));
+        assert!(!blocks_way(Vec3::ZERO, 0.0, from, goal, 1.0), "encore trop loin");
+        assert!(!blocks_way(Vec3::ZERO, 0.0, from, -goal, 2.0), "elle s'en va");
+        assert!(!blocks_way(Vec3::ZERO, std::f32::consts::FRAC_PI_2, from + Vec3::X * 0.5, goal + Vec3::X * 0.5, 2.0), "elle longe le mur");
+        assert!(!blocks_way(Vec3::X * 4.0, 0.0, from, goal, 2.0), "elle passe a cote");
+    }
 
     #[test]
     fn battery_charges_by_day_and_carries_the_night() {
