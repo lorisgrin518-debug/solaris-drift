@@ -28,8 +28,9 @@ impl Plugin for ColonistsPlugin {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum ColonistOrder {
+    #[default]
     Auto,
     MoveTo(Vec3),
     Harvest(Entity),
@@ -38,19 +39,22 @@ pub enum ColonistOrder {
 }
 
 /// Présence sur la carte, pour les expéditions.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Away {
     Here,
     /// Marche vers le bord de la zone.
-    Leaving(Vec3),
+    Leaving(#[serde(with = "crate::save::vec3")] Vec3),
     Gone,
     /// Revient à son poste.
     Returning,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Colonist {
+    // Les champs ignorés sont retrouvés par `recall_identity` ou recalculés
+    #[serde(skip)]
     pub name: &'static str,
+    #[serde(skip)]
     pub role: &'static str,
     pub health: f32,
     pub water: f32,
@@ -58,8 +62,11 @@ pub struct Colonist {
     pub rest: f32,
     pub resting: bool,
     pub morale: f32,
+    #[serde(with = "crate::save::vec3")]
     pub post: Vec3,
+    #[serde(skip)]
     pub order: ColonistOrder,
+    #[serde(skip)]
     pub status: &'static str,
     pub weapon: WeaponKind,
     pub armor: ArmorKind,
@@ -71,14 +78,17 @@ pub struct Colonist {
     pub progress: f32,
     pub walk_phase: f32,
     pub skills: Skills,
+    #[serde(skip)]
     pub traits: &'static [Trait],
     pub priorities: Priorities,
     /// Tâche choisie automatiquement ; en changer remet le travail en cours à zéro.
+    #[serde(skip)]
     pub job: Option<Job>,
     pub schedule: Schedule,
     pub last_dish: Option<Dish>,
     pub mood: Mood,
     /// Chambre privée attribuée à ce colon.
+    #[serde(skip)]
     pub room: Option<Entity>,
     /// Éveillé la nuit loin de tout feu.
     in_the_dark: bool,
@@ -142,6 +152,14 @@ impl Colonist {
 
     pub fn mods(&self) -> TraitMods {
         Trait::combined(self.traits)
+    }
+
+    /// Retrouve ce que la sauvegarde n'écrit pas : nom, rôle, talents et statut.
+    pub fn recall_identity(&mut self) {
+        if let Some(p) = profiles().get(self.face) {
+            (self.name, self.role, self.traits) = (p.name, p.role, p.traits);
+        }
+        self.status = if self.is_alive() { "Pret" } else { "Decede" };
     }
 
     /// Vivant et visible sur la carte.

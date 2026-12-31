@@ -5,7 +5,7 @@ use crate::colonists::Colonist;
 use crate::state::{AppScreen, ColonyState};
 use crate::ui::{BG_BTN, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Slot {
     /// Travaille s'il y a de quoi faire, se détend si le moral est bas.
     Free,
@@ -37,7 +37,7 @@ impl Slot {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Schedule(pub [Slot; 24]);
 
 impl Default for Schedule {

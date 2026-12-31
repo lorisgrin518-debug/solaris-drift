@@ -32,7 +32,7 @@ pub const MAX_LEVEL: u8 = 10;
 pub const DISLIKED_MAX_LEVEL: u8 = 6;
 
 /// Goût d'un colon pour une compétence.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Interest {
     Likes,
     Neutral,
@@ -55,7 +55,7 @@ impl Interest {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Skills {
     levels: [u8; 7],
     xp: [f32; 7],
@@ -149,7 +149,7 @@ impl Job {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Priority {
     High,
     Normal,
@@ -178,7 +178,7 @@ impl Priority {
 }
 
 /// Priorités dans l'ordre de `Job::ALL`.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Priorities(pub [Priority; 8]);
 
 impl Priorities {

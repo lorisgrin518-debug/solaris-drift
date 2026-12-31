@@ -223,7 +223,7 @@ pub fn step_grid(stored: f32, capacity: f32, gen: f32, usage: f32, hours: f32) -
     (stored, gen >= usage || stored > 0.0)
 }
 
-#[derive(Resource, Serialize, Deserialize)]
+#[derive(Resource, Serialize, Deserialize, Clone)]
 pub struct ColonyState {
     pub day: u32,
     pub hour: f32,
@@ -258,7 +258,6 @@ pub struct ColonyState {
     pub built_count: u32,
     pub harvested_count: u32,
     pub research: Research,
-    #[serde(skip)]
     pub expeditions: Expeditions,
     pub kills: HashMap<Species, u32>,
     /// Heures écoulées depuis que les troupeaux sont incomplets.

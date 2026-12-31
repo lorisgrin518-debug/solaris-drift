@@ -17,7 +17,7 @@ impl Plugin for FoodPlugin {
 
 // ==================== CHAMPS ====================
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Crop {
     Cactus,
     Gourd,
@@ -85,7 +85,7 @@ const SOW_WATER: f32 = 5.0;
 const WATER_RESERVE: f32 = 15.0;
 
 /// Champ : `crop` est la culture voulue, `planted` celle qui pousse vraiment.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Field {
     pub crop: Crop,
     planted: Option<Crop>,
@@ -249,7 +249,7 @@ fn crop_parts(crop: Crop, meshes: &mut Assets<Mesh>, s: &SharedMaterials) -> Vec
 
 // ==================== CUISINE ====================
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Dish {
     Flatbread,
     Grill,

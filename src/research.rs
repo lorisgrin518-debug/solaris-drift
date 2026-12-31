@@ -143,6 +143,7 @@ pub const SPECIES_SCIENCE: f32 = 12.0;
 pub struct Research {
     samples: HashSet<Species>,
     done: HashSet<Topic>,
+    #[serde(with = "crate::save::pairs")]
     progress: HashMap<Topic, f32>,
     current: Option<Topic>,
 }

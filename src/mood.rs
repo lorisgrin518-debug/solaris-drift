@@ -1,7 +1,7 @@
 //! Bonheur des colons : le moral tend vers la somme de causes concrètes, et craque s'il reste trop bas.
 use crate::food::Dish;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cause {
     Survivor,
     Dish(Dish),
@@ -94,7 +94,7 @@ impl Cause {
 }
 
 /// Façon de craquer, propre au caractère de chacun.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Crisis {
     /// Part s'isoler dans le désert.
     Withdraw,
@@ -134,7 +134,7 @@ pub enum MoodEvent {
     Recovers,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Mood {
     memories: Vec<(Cause, f32)>,
     crisis: Option<(Crisis, f32)>,

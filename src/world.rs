@@ -122,7 +122,7 @@ pub struct ResourceNode {
     pub marked: bool,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AlienNest {
     pub hp: f32,
     pub max_hp: f32,

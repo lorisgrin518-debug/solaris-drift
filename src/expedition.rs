@@ -16,7 +16,7 @@ impl Plugin for ExpeditionPlugin {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Destination {
     #[default]
     Wreck,
@@ -120,8 +120,11 @@ const FIRST_SIGNAL_HOURS: f32 = 30.0;
 const SIGNAL_EVERY_HOURS: f32 = 72.0;
 const SIGNAL_LASTS_HOURS: f32 = 60.0;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Trip {
     pub dest: Destination,
+    /// Remise en place par la sauvegarde.
+    #[serde(skip)]
     pub team: Vec<Entity>,
     pub left: f32,
 }
@@ -132,6 +135,7 @@ enum SignalEvent {
     Lost,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Expeditions {
     pub trip: Option<Trip>,
     pub report: Option<String>,

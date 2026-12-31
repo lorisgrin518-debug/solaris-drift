@@ -19,6 +19,7 @@ impl Plugin for SessionPlugin {
                 (
                     NewGameSet::Clear.run_if(new_game_requested),
                     NewGameSet::Spawn.run_if(new_game_requested),
+                    NewGameSet::Load.run_if(new_game_requested),
                 )
                     .chain(),
             )
@@ -40,6 +41,8 @@ pub struct GameSession {
 pub enum NewGameSet {
     Clear,
     Spawn,
+    /// Remplace le contenu de départ par celui d'une sauvegarde.
+    Load,
 }
 
 fn new_game_requested(session: Res<GameSession>) -> bool {
@@ -89,7 +92,9 @@ mod tests {
     use crate::expedition::{launch, Destination, ExpeditionPlugin};
     use crate::fauna::FaunaPlugin;
     use crate::food::{FoodPlugin, Pantry};
+    use crate::map::MapCode;
     use crate::outcome::{Outcome, OutcomePlugin};
+    use crate::save::{PendingLoad, SaveFile, SavePlugin};
     use crate::shaders::OasisWaterMaterial;
     use crate::state::{DamageBuildingEvent, SpawnVfxEvent, TriggerRaidEvent};
     use crate::world::WorldPlugin;
@@ -110,7 +115,7 @@ mod tests {
             .add_event::<DamageBuildingEvent>()
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
-            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin));
+            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin));
         app.update();
         app
     }
@@ -173,7 +178,6 @@ mod tests {
 
     #[test]
     fn a_new_code_changes_the_map_and_the_old_code_brings_it_back() {
-        use crate::map::MapCode;
         let mut app = headless_game();
         let mut play = |code: &str| {
             go_to(&mut app, AppScreen::MainMenu);
@@ -453,6 +457,98 @@ mod tests {
         assert_eq!(count::<Colonist>(&mut app), 4);
     }
 
+    /// Contenu d'une sauvegarde, sans l'ordre arbitraire des ensembles.
+    fn saved_json(path: &std::path::Path) -> serde_json::Value {
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).expect("sauvegarde absente")).unwrap();
+        for set in ["samples", "done", "progress"] {
+            v["state"]["research"][set].as_array_mut().unwrap().sort_by_key(|x| x.to_string());
+        }
+        for list in ["nodes", "nests", "monoliths", "animals", "hostiles"] {
+            v[list].as_array_mut().unwrap().sort_by_key(|x| x.to_string());
+        }
+        v
+    }
+
+    #[test]
+    fn a_game_closed_and_reopened_is_exactly_the_same() {
+        use crate::buildings::spawn_building;
+        use crate::state::{BuildingType, DILEMMAS};
+        use crate::world::SharedMaterials;
+        use bevy::ecs::system::RunSystemOnce;
+        let dir = std::env::temp_dir().join(format!("solaris-session-test-{}", std::process::id()));
+        let path = dir.join("partie.json");
+
+        // Une partie bien entamée : voyage, mort, chantier, champ, ruine, assaut, événement en attente
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        app.world_mut().resource_mut::<MapCode>().draft = "KARUMI".into();
+        app.world_mut().resource_mut::<GameSession>().reset_requested = true;
+        go_to(&mut app, AppScreen::Playing);
+        app.world_mut()
+            .run_system_once(|mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, shared: Res<SharedMaterials>| {
+                for (kind, x, built) in [(BuildingType::Room, -9.0, true), (BuildingType::Field, -14.0, true), (BuildingType::Lab, 12.0, true), (BuildingType::Turret, 16.0, false)] {
+                    spawn_building(&mut commands, &mut meshes, &shared, kind, x, 9.0, built);
+                }
+            })
+            .unwrap();
+        run_hours(&mut app, 20.0);
+        send(&mut app, Destination::Ruins, &["Teo Marsh"]);
+        let world = app.world_mut();
+        crew_member(world, "Iris Kalo").health = 0.0;
+        let solar = world.query::<(Entity, &Building)>().iter(world).find(|(_, b)| b.kind == BuildingType::Solar).unwrap().0;
+        world.send_event(DamageBuildingEvent { target: solar, amount: 500.0, from: Vec3::ZERO });
+        world.send_event(TriggerRaidEvent { size: 3, label: "TEST".into() });
+        run_hours(&mut app, 3.0);
+        app.world_mut().resource_mut::<ActiveDilemma>().current = Some(DILEMMAS[2].clone());
+        go_to(&mut app, AppScreen::Paused);
+        let before = saved_json(&path);
+        assert_eq!(before["crew"].as_array().unwrap().len(), 4);
+        assert!(!before["hostiles"].as_array().unwrap().is_empty());
+        assert!(before["buildings"].as_array().unwrap().iter().any(|b| b["building"]["status"] == "Ruined"));
+        assert!(before["crew"].as_array().unwrap().iter().any(|c| !c["room"].is_null()));
+        drop(app);
+
+        // Le jeu est relancé, sur une autre carte ; le temps est figé pour comparer
+        let mut app = headless_game();
+        app.insert_resource(SaveFile::at(&path));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO));
+        app.world_mut()
+            .run_system_once(|file: Res<SaveFile>, mut pending: ResMut<PendingLoad>, mut map: ResMut<MapCode>, mut session: ResMut<GameSession>| {
+                let save = file.read().expect("sauvegarde absente").expect("sauvegarde illisible");
+                assert!(save.summary().contains("KARUMI - 3 colon"), "{}", save.summary());
+                pending.request(save, &mut map, &mut session);
+            })
+            .unwrap();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        assert_eq!(crew_member(world, "Teo Marsh").role, "Eclaireur");
+        assert_eq!(world.resource::<ActiveDilemma>().current.as_ref().map(|d| d.id), Some(2));
+        go_to(&mut app, AppScreen::Paused);
+        let after = saved_json(&path);
+        for (key, value) in before.as_object().unwrap() {
+            assert_eq!(value, &after[key], "{key} a change");
+        }
+
+        // Et elle continue : Teo revient de son voyage, un seul deuil est compté
+        go_to(&mut app, AppScreen::Playing);
+        app.world_mut().resource_mut::<ColonyState>().paused = false;
+        run_hours(&mut app, 20.0);
+        let world = app.world_mut();
+        assert!(crew_member(world, "Teo Marsh").is_present());
+        assert!(world.resource::<ColonyState>().science > 0.0);
+
+        // Une partie perdue ne peut pas être reprise
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.health = 0.0;
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(screen(&app), AppScreen::Ended);
+        assert!(!path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_comfortable_camp_makes_a_happier_crew() {
         use crate::state::BuildingType::{Leisure, Room, Table};
@@ -498,7 +594,6 @@ mod tests {
     /// Sans aucun choix du joueur, aucune carte ne doit provoquer d'assaut les premiers jours.
     #[test]
     fn an_untouched_colony_is_safe_for_three_days_on_every_map() {
-        use crate::map::MapCode;
         for code in ["KARUMI", "ZODENA", "TIKOVA", "NELUSO", "RAZIKO", "MOLETU"] {
             let mut app = headless_game();
             app.world_mut().resource_mut::<MapCode>().draft = code.into();

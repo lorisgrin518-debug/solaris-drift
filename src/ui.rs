@@ -5,6 +5,7 @@ use bevy::ui::FocusPolicy;
 
 use crate::camera::RtsCamera;
 use crate::map::MapCode;
+use crate::save::{PendingLoad, SaveFile};
 use crate::session::GameSession;
 use crate::state::AppScreen;
 
@@ -30,6 +31,8 @@ struct PauseMenuRoot;
 #[derive(Component)]
 enum MenuAction {
     Play,
+    /// Second clic : la partie sauvegardée sera remplacée.
+    ConfirmPlay,
     Resume,
     MainMenu,
     OtherMap,
@@ -38,6 +41,8 @@ enum MenuAction {
 
 #[derive(Component)]
 struct MapCodeText;
+#[derive(Component)]
+struct PlayLabel;
 
 // --- Palette ---
 const BG_PANEL: Color = Color::srgba(0.08, 0.05, 0.04, 0.88);
@@ -52,8 +57,22 @@ pub const TEXT_GOLD: Color = Color::srgb(0.98, 0.78, 0.38);
 
 // ==================== MENU PRINCIPAL ====================
 
-fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>, mut map: ResMut<MapCode>, mut first: Local<Option<()>>) {
-    let game_started = session.started;
+fn spawn_main_menu(
+    mut commands: Commands,
+    session: Res<GameSession>,
+    file: Res<SaveFile>,
+    mut map: ResMut<MapCode>,
+    mut first: Local<Option<()>>,
+) {
+    // Ce que propose « Continuer » : la partie en mémoire, sinon la sauvegarde
+    let (can_continue, detail) = match file.read() {
+        Some(Ok(save)) => (true, Some(save.summary())),
+        Some(Err(e)) if !session.started => {
+            file.set_aside();
+            (false, Some(format!("La sauvegarde n'a pas pu etre lue ({e}). Elle a ete mise de cote.")))
+        }
+        _ => (session.started, None),
+    };
     // Au lancement, la carte proposée est celle du décor ; ensuite, on en propose une nouvelle
     let hint = if first.replace(()).is_none() {
         "Tapez un code : le meme code redonne la meme carte.".to_string()
@@ -132,7 +151,7 @@ fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>, mut map: R
                 });
 
                 // Bouton CONTINUER (seulement si une partie est en cours)
-                if game_started {
+                if can_continue {
                     card.spawn((
                         Button,
                         MenuAction::Resume,
@@ -155,6 +174,10 @@ fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>, mut map: R
                             TextColor(TEXT_MAIN),
                         ));
                     });
+                }
+
+                if let Some(detail) = detail {
+                    card.spawn((Text::new(detail), TextFont { font_size: 12.5, ..default() }, TextColor(TEXT_MUTED)));
                 }
 
                 // Code de la prochaine carte
@@ -211,6 +234,7 @@ fn spawn_main_menu(mut commands: Commands, session: Res<GameSession>, mut map: R
                 ))
                 .with_children(|b| {
                     b.spawn((
+                        PlayLabel,
                         Text::new("NOUVELLE PARTIE"),
                         TextFont { font_size: 18.0, ..default() },
                         TextColor(Color::WHITE),
@@ -274,14 +298,23 @@ fn handle_menu_buttons(
     mut exit: EventWriter<AppExit>,
     mut session: ResMut<GameSession>,
     mut map: ResMut<MapCode>,
+    file: Res<SaveFile>,
+    mut pending: ResMut<PendingLoad>,
     mut cam_q: Query<&mut RtsCamera>,
-    mut btns: Query<(&Interaction, &MenuAction, &mut BackgroundColor), Changed<Interaction>>,
+    mut labels: Query<&mut Text, With<PlayLabel>>,
+    mut btns: Query<(&Interaction, &mut MenuAction, &mut BackgroundColor), Changed<Interaction>>,
 ) {
-    for (inter, action, mut bg) in &mut btns {
-        let is_primary = matches!(action, MenuAction::Play);
+    for (inter, mut action, mut bg) in &mut btns {
+        let is_primary = matches!(*action, MenuAction::Play | MenuAction::ConfirmPlay);
         match *inter {
-            Interaction::Pressed => match action {
-                MenuAction::Play => {
+            Interaction::Pressed => match *action {
+                MenuAction::Play if session.started || file.read().is_some() => {
+                    *action = MenuAction::ConfirmPlay;
+                    for mut label in &mut labels {
+                        label.0 = "EFFACER L'ANCIENNE ?".into();
+                    }
+                }
+                MenuAction::Play | MenuAction::ConfirmPlay => {
                     if let Ok(mut cam) = cam_q.get_single_mut() {
                         cam.target = Vec3::ZERO;
                         cam.dist = 36.0;
@@ -290,7 +323,13 @@ fn handle_menu_buttons(
                     session.reset_requested = true;
                     next_state.set(AppScreen::Playing);
                 }
-                MenuAction::Resume => next_state.set(AppScreen::Playing),
+                MenuAction::Resume => {
+                    if !session.started {
+                        let Some(Ok(save)) = file.read() else { continue };
+                        pending.request(save, &mut map, &mut session);
+                    }
+                    next_state.set(AppScreen::Playing);
+                }
                 MenuAction::OtherMap => map.reroll(),
                 MenuAction::Quit => {
                     exit.send(AppExit::Success);
@@ -309,7 +348,11 @@ fn handle_menu_buttons(
 
 // ==================== MENU PAUSE ====================
 
-fn spawn_pause_menu(mut commands: Commands, map: Res<MapCode>) {
+fn spawn_pause_menu(mut commands: Commands, map: Res<MapCode>, file: Res<SaveFile>) {
+    let saved = match &file.error {
+        None => "Partie sauvegardee".to_string(),
+        Some(e) => format!("Sauvegarde impossible : {e}"),
+    };
     commands
         .spawn((
             PauseMenuRoot,
@@ -352,6 +395,7 @@ fn spawn_pause_menu(mut commands: Commands, map: Res<MapCode>) {
                     TextFont { font_size: 14.0, ..default() },
                     TextColor(TEXT_MUTED),
                 ));
+                card.spawn((Text::new(saved), TextFont { font_size: 12.5, ..default() }, TextColor(TEXT_MUTED)));
                 for (label, act, primary) in [
                     ("REPRENDRE", MenuAction::Resume, true),
                     ("MENU PRINCIPAL", MenuAction::MainMenu, false),

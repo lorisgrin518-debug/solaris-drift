@@ -26,7 +26,7 @@ impl Plugin for FaunaPlugin {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum HostileKind {
     Skitter,
     Spitter,
@@ -127,14 +127,14 @@ fn spawn_peaceful_herds(
     }
 }
 
-fn spawn_animal(
+pub fn spawn_animal(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     shared: &SharedMaterials,
     species: Species,
     at: Vec2,
-) {
+) -> Entity {
     let (color, scale) = match species {
         Species::Fennec => (Color::srgb(0.91, 0.59, 0.25), 0.5),
         Species::Carapace => (Color::srgb(0.31, 0.53, 0.47), 0.8),
@@ -162,7 +162,8 @@ fn spawn_animal(
                 MeshMaterial3d(shared.crystal.clone()),
                 Transform::from_xyz(0.0, scale * 1.2, 0.0),
             ));
-        });
+        })
+        .id()
 }
 
 /// Un animal chassé finit par être remplacé : le gibier ne s'épuise pas définitivement.
@@ -191,13 +192,13 @@ fn renew_herds(
     state.log(format!("Un nouvel animal approche : {name}."));
 }
 
-fn spawn_hostile(
+pub fn spawn_hostile(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     kind: HostileKind,
     origin: Vec3,
-) {
+) -> Entity {
     let (hp, speed, dmg, col, scale) = match kind {
         HostileKind::Skitter => (35.0, 4.4, 5.0, Color::srgb(0.55, 0.16, 0.35), 0.85),
         HostileKind::Spitter => (45.0, 3.2, 9.0, Color::srgb(0.30, 0.56, 0.16), 0.90),
@@ -264,7 +265,8 @@ fn spawn_hostile(
                     ));
                 }
             }
-        });
+        })
+        .id()
 }
 
 fn update_resonance_and_raids(

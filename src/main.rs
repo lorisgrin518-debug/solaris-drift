@@ -17,6 +17,7 @@ mod outcome;
 mod props;
 mod research;
 mod research_panel;
+mod save;
 mod schedule;
 mod session;
 mod shaders;
@@ -45,6 +46,7 @@ use food::FoodPlugin;
 use food_ui::FoodUiPlugin;
 use mood_panel::MoodPanelPlugin;
 use research_panel::ResearchPanelPlugin;
+use save::{SaveFile, SavePlugin};
 use schedule::SchedulePlugin;
 use session::SessionPlugin;
 use shaders::ShadersPlugin;
@@ -58,6 +60,7 @@ fn main() {
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.86, 0.66, 0.48)))
         .insert_resource(MapCode::random())
+        .insert_resource(SaveFile::standard())
         .init_resource::<ColonyState>()
         .init_resource::<Selection>()
         .init_resource::<ActiveDilemma>()
@@ -92,7 +95,7 @@ fn main() {
             HudPlugin,
             (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
-            (ExpeditionPlugin, ExpeditionPanelPlugin),
+            (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin),
         ))
         .run();
 }

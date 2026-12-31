@@ -23,14 +23,14 @@ impl Plugin for BuildingsPlugin {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BuildStatus {
     Blueprint,
     Built,
     Ruined,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Building {
     pub kind: BuildingType,
     pub hp: f32,
@@ -39,10 +39,16 @@ pub struct Building {
     pub status: BuildStatus,
     pub powered: bool,
     pub heat: f32,
+    #[serde(with = "crate::save::vec2")]
     pub tilt: Vec2,
     pub shake: f32,
+    #[serde(skip, default = "never_hit")]
     pub last_hit: f32,
     pub turret_cd: f32,
+}
+
+fn never_hit() -> f32 {
+    -99.0
 }
 
 impl Building {
