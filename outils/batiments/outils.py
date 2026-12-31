@@ -15,7 +15,7 @@ CREAM=(.93,.86,.72); RED=(.80,.24,.17); TEAL=(.22,.52,.52); WOOD=(.80,.64,.48); 
 HULL=(.90,.89,.86); ORANGE=(.93,.47,.16); RUST=(.68,.40,.26); STEEL=(.80,.82,.85); GUN=(.34,.35,.38); BASALT=(.50,.44,.42); SAND=(.95,.74,.52); OCHRE=(.86,.60,.26); GREEN=(.40,.50,.30)
 class Building:
     def __init__(s): s.pieces=[]
-    def piece(s,core=False,move=''): s.pieces.append(dict(core=core,move=move,tris=[])); return s
+    def piece(s,core=False,move='',pivot=None): s.pieces.append(dict(core=core,move=move,pivot=pivot,tris=[])); return s
     def add(s,bm,m,mat,tint,uv='box',jit=.07,angle=50,flat=False):
         """Transforme une forme locale, calcule normales adoucies, UV et tangentes, puis la range dans la piece courante."""
         k=1+R.uniform(-jit,jit); tint=tuple(c*k*(1+R.uniform(-jit,jit)*.25) for c in tint)
@@ -56,7 +56,7 @@ class Building:
     # --- formes ---
     def box(s,size,m,mat,tint,bevel=.012,cut=.5,wob=0,**k):
         bm=bmesh.new(); bmesh.ops.create_cube(bm,size=1); bmesh.ops.scale(bm,vec=size,verts=bm.verts)
-        if bevel: bmesh.ops.bevel(bm,geom=bm.edges[:],offset=min(bevel,min(size)*.3),segments=2,profile=.6,affect='EDGES')
+        if bevel: bmesh.ops.bevel(bm,geom=bm.edges[:],offset=min(bevel,min(size)*.3),segments=2 if bevel>=.03 else 1,profile=.6,affect='EDGES')
         for i in range(3):
             c=int(size[i]//cut)
             for j in range(1,c+1):
@@ -69,7 +69,7 @@ class Building:
     def cyl(s,r,h,m,mat,tint,r2=None,seg=20,bevel=.012,wob=0,cuts=0,**k):
         """Cylindre dressé (axe Y), centré ; r en bas, r2 en haut."""
         bm=bmesh.new(); bmesh.ops.create_cone(bm,cap_ends=True,segments=seg,radius1=r,radius2=r if r2 is None else r2,depth=h); bmesh.ops.rotate(bm,verts=bm.verts,matrix=M.Rotation(-math.pi/2,3,'X'))
-        if bevel: bmesh.ops.bevel(bm,geom=[e for e in bm.edges if any(len(f.verts)>4 for f in e.link_faces)],offset=min(bevel,r*.4,h*.3),segments=2,profile=.5,affect='EDGES')
+        if bevel: bmesh.ops.bevel(bm,geom=[e for e in bm.edges if any(len(f.verts)>4 for f in e.link_faces)],offset=min(bevel,r*.4,h*.3),segments=2 if bevel>=.03 else 1,profile=.5,affect='EDGES')
         for j in range(1,cuts+1): bmesh.ops.bisect_plane(bm,geom=bm.verts[:]+bm.edges[:]+bm.faces[:],plane_co=(0,-h/2+h*j/(cuts+1),0),plane_no=(0,1,0))
         if wob:
             o=V((R.uniform(0,50),R.uniform(0,50),0))
@@ -139,7 +139,7 @@ class Building:
             for d in dirs:
                 h=bvh.ray_cast(o,q@d,1.3)
                 if h[0] is not None: occ+=(1-h[3]/1.3)**.8
-            memo[key]=1-.80*min(1,occ/len(dirs)*1.25); return memo[key]
+            memo[key]=1-.62*min(1,occ/len(dirs)*1.25); return memo[key]
         blob=bytearray(); views=[]; acc=[]; meshes=[]; info=[]; total=0
         def push(a,kind,target,comp,mm=False):
             while len(blob)%4: blob.append(0)
@@ -152,6 +152,7 @@ class Building:
             pts=[c[0] for t in p['tris'] for c in t[2]]; lo=[min(q[i] for q in pts) for i in range(3)]; hi=[max(q[i] for q in pts) for i in range(3)]
             org=V(((lo[0]+hi[0])/2,lo[1] if p['move']=='flamme' else (lo[1]+hi[1])/2,(lo[2]+hi[2])/2))
             if p['core']: org=V((0,0,0))
+            if p['pivot']: org=V(p['pivot'])
             prims=[]; mats=sorted({t[0] for t in p['tris']})
             for mat in mats:
                 idx={}; rows=[]; ind=[]

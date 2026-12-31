@@ -236,7 +236,6 @@ fn handle_world_clicks(
     cams: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
     mut state: ResMut<ColonyState>,
     mut sel: ResMut<Selection>,
-    mut meshes: ResMut<Assets<Mesh>>,
     shared: Res<SharedMaterials>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
@@ -256,7 +255,7 @@ fn handle_world_clicks(
             let cost = kind.cost();
             if state.can_afford(cost) {
                 state.pay(cost);
-                spawn_building(&mut commands, &mut meshes, &shared, kind, hit.x, hit.z, false);
+                spawn_building(&mut commands, &shared, kind, hit.x, hit.z, false);
                 state.log(format!("Chantier {} lance.", kind.name()));
                 sel.build_mode = None;
             } else {

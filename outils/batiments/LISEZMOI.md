@@ -7,5 +7,5 @@ blender --background --factory-startup --python textures.py -- <jeu>/assets/bati
 blender --background --factory-startup --python modeles.py -- Shelter <jeu>/assets/batiments
 ```
 
-Noms possibles : `Depot`, `Shelter`, `Solar`, `Condenser`, `Campfire`. Chaque lancement écrit un `.glb` (les pièces)
+Les noms possibles sont ceux de `BuildingType` (voir la fin de `modeles.py`). Chaque lancement écrit un `.glb` (les pièces)
 et un `.json` (position, matières et mouvement de chaque pièce), lus par `src/models.rs`.

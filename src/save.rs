@@ -332,7 +332,7 @@ fn restore_game(
         .into_iter()
         .map(|b| {
             let built = b.building.status != BuildStatus::Blueprint;
-            let e = spawn_building(&mut commands, &mut meshes, &shared, b.building.kind, b.pos[0], b.pos[1], built);
+            let e = spawn_building(&mut commands, &shared, b.building.kind, b.pos[0], b.pos[1], built);
             commands.entity(e).insert((b.building, SavedParts(b.parts)));
             if let Some(field) = b.field {
                 commands.entity(e).insert(field);

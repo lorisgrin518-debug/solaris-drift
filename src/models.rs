@@ -2,22 +2,39 @@
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 
+use crate::buildings::Building;
+use crate::fauna::{HostileCreature, TURRET_RANGE};
 use crate::state::{AppScreen, BuildingType};
 
 pub struct ModelsPlugin;
 
 impl Plugin for ModelsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (shrink_textures.run_if(resource_exists::<RawTextures>), animate.run_if(in_state(AppScreen::Playing))));
+        app.add_systems(Update, (shrink_textures.run_if(resource_exists::<RawTextures>), (animate, aim).run_if(in_state(AppScreen::Playing))));
     }
 }
 
-const LISTS: [(BuildingType, &str, &str); 5] = [
+const LISTS: [(BuildingType, &str, &str); 20] = [
     (BuildingType::Depot, "depot", include_str!("../assets/batiments/Depot.json")),
     (BuildingType::Shelter, "shelter", include_str!("../assets/batiments/Shelter.json")),
     (BuildingType::Solar, "solar", include_str!("../assets/batiments/Solar.json")),
     (BuildingType::Condenser, "condenser", include_str!("../assets/batiments/Condenser.json")),
     (BuildingType::Campfire, "campfire", include_str!("../assets/batiments/Campfire.json")),
+    (BuildingType::Battery, "battery", include_str!("../assets/batiments/Battery.json")),
+    (BuildingType::Pylon, "pylon", include_str!("../assets/batiments/Pylon.json")),
+    (BuildingType::Collector, "collector", include_str!("../assets/batiments/Collector.json")),
+    (BuildingType::Wall, "wall", include_str!("../assets/batiments/Wall.json")),
+    (BuildingType::Turret, "turret", include_str!("../assets/batiments/Turret.json")),
+    (BuildingType::Absorber, "absorber", include_str!("../assets/batiments/Absorber.json")),
+    (BuildingType::Farm, "farm", include_str!("../assets/batiments/Farm.json")),
+    (BuildingType::Field, "field", include_str!("../assets/batiments/Field.json")),
+    (BuildingType::Kitchen, "kitchen", include_str!("../assets/batiments/Kitchen.json")),
+    (BuildingType::Medbay, "medbay", include_str!("../assets/batiments/Medbay.json")),
+    (BuildingType::Workshop, "workshop", include_str!("../assets/batiments/Workshop.json")),
+    (BuildingType::Lab, "lab", include_str!("../assets/batiments/Lab.json")),
+    (BuildingType::Room, "room", include_str!("../assets/batiments/Room.json")),
+    (BuildingType::Table, "table", include_str!("../assets/batiments/Table.json")),
+    (BuildingType::Leisure, "leisure", include_str!("../assets/batiments/Leisure.json")),
 ];
 const TEXTURES: [&str; 6] = ["bois", "tole", "acier", "toile", "pierre", "cellules"];
 
@@ -41,7 +58,16 @@ pub struct Piece {
 /// Pièce qui bouge toute seule.
 #[derive(Component, Clone, Copy)]
 pub enum Motion {
+    /// Éolienne.
     Spin,
+    /// Meule de l'atelier.
+    Grind,
+    /// Anneaux de l'absorbeur.
+    Orbit,
+    /// Antenne qui balaie le ciel.
+    Sweep,
+    /// Canon de tourelle, tourné vers sa cible.
+    Aim,
     Flame,
 }
 
@@ -52,8 +78,8 @@ pub struct BuildingModels(Vec<(BuildingType, Vec<Piece>)>);
 pub struct RawTextures(Vec<Handle<Image>>);
 
 impl BuildingModels {
-    pub fn pieces(&self, kind: BuildingType) -> Option<&[Piece]> {
-        self.0.iter().find(|(k, _)| *k == kind).map(|(_, p)| p.as_slice())
+    pub fn pieces(&self, kind: BuildingType) -> &[Piece] {
+        self.0.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, p)| p.as_slice())
     }
 
     pub fn load(
@@ -124,8 +150,13 @@ impl BuildingModels {
                         core: e.core,
                         motion: match e.motion.as_str() {
                             "tourne" => Some(Motion::Spin),
+                            "meule" => Some(Motion::Grind),
+                            "anneau" => Some(Motion::Orbit),
+                            "balaie" => Some(Motion::Sweep),
+                            "vise" => Some(Motion::Aim),
                             "flamme" => Some(Motion::Flame),
-                            _ => None,
+                            "" => None,
+                            other => panic!("mouvement inconnu : {other}"),
                         },
                         looks: e.mats.iter().enumerate().map(|(j, m)| (assets.load(format!("batiments/{file}.glb#Mesh{i}/Primitive{j}")), material(m))).collect(),
                     })
@@ -180,12 +211,40 @@ fn animate(time: Res<Time>, mut parts: Query<(&Motion, &mut Transform)>) {
     for (motion, mut tr) in &mut parts {
         match motion {
             Motion::Spin => tr.rotation = Quat::from_rotation_z(-t * 1.6),
+            Motion::Grind => tr.rotation = Quat::from_rotation_x(t * 2.2),
+            Motion::Orbit => tr.rotation = Quat::from_rotation_y(t * 0.7 * if tr.translation.y > 1.3 { -1.0 } else { 1.0 }),
+            Motion::Sweep => tr.rotation = Quat::from_rotation_y((t * 0.25).sin() * 1.1),
+            Motion::Aim => {}
             Motion::Flame => {
                 let p = tr.translation.x * 37.0 + tr.translation.z * 53.0;
                 let beat = (t * 9.0 + p).sin() * 0.5 + (t * 14.3 + p * 1.7).sin() * 0.3;
                 tr.scale = Vec3::new(1.0 - beat * 0.10, 1.0 + beat * 0.20, 1.0 - beat * 0.10);
                 tr.rotation = Quat::from_rotation_y(t * 1.1 + p);
             }
+        }
+    }
+}
+
+/// Les tourelles alimentées suivent du canon la créature la plus proche.
+fn aim(
+    time: Res<Time>,
+    foes: Query<&Transform, (With<HostileCreature>, Without<Motion>)>,
+    sites: Query<(&Building, &Transform), Without<Motion>>,
+    mut guns: Query<(&Motion, &Parent, &mut Transform)>,
+) {
+    for (motion, parent, mut gun) in &mut guns {
+        let (Motion::Aim, Ok((b, site))) = (motion, sites.get(parent.get())) else { continue };
+        if b.efficiency() <= 0.0 {
+            continue;
+        }
+        let near = foes
+            .iter()
+            .map(|f| f.translation - site.translation)
+            .filter(|d| d.length() < TURRET_RANGE)
+            .min_by(|a, b| a.length().total_cmp(&b.length()));
+        if let Some(d) = near {
+            let goal = Quat::from_rotation_y(d.x.atan2(d.z));
+            gun.rotation = gun.rotation.slerp(goal, (time.delta_secs() * 7.0).min(1.0));
         }
     }
 }

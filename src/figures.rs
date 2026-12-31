@@ -6,7 +6,7 @@ use std::time::Duration;
 use bevy::animation::RepeatAnimation;
 use bevy::prelude::*;
 
-use crate::buildings::{deck, Building, DECK_TOP};
+use crate::buildings::{deck, Building};
 use crate::colonists::{profiles, Colonist, ColonistOrder, SHELTER_BEDS};
 use crate::state::{height_at, BuildingType, ColonyState, WeaponKind};
 use crate::world::{NodeKind, ResourceNode, SharedMaterials};
@@ -366,8 +366,10 @@ fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Buildi
 
 /// De combien monter pour se tenir sur le plancher d'un bâtiment.
 fn step_up(kind: BuildingType, site: Vec3, at: Vec3) -> f32 {
-    let on_deck = deck(kind).is_some_and(|half| (at.x - site.x).abs() < half.x && (at.z - site.z).abs() < half.y);
-    if on_deck { (site.y + DECK_TOP - at.y).max(0.0) } else { 0.0 }
+    match deck(kind) {
+        Some((half, top)) if (at.x - site.x).abs() < half.x && (at.z - site.z).abs() < half.y => (site.y + top - at.y).max(0.0),
+        _ => 0.0,
+    }
 }
 
 /// Couche ou relève le corps en douceur.

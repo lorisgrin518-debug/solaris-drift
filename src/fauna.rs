@@ -274,6 +274,8 @@ fn update_resonance_and_raids(
     }
 }
 
+/// Portée des tourelles.
+pub const TURRET_RANGE: f32 = 20.0;
 /// Un colon plus près que cela attire les créatures sur lui.
 const PROVOKED_WITHIN: f32 = 12.0;
 
@@ -438,12 +440,13 @@ fn update_turrets(
         if e <= 0.0 || b.turret_cd > 0.0 { continue; }
         if let Some((h_ent, mut h, htr)) = hostiles
             .iter_mut()
-            .find(|(_, h, htr)| h.hp > 0.0 && htr.translation.distance(b_tr.translation) < 20.0)
+            .filter(|(_, h, htr)| h.hp > 0.0 && htr.translation.distance(b_tr.translation) < TURRET_RANGE)
+            .min_by(|(_, _, a), (_, _, b)| a.translation.distance(b_tr.translation).total_cmp(&b.translation.distance(b_tr.translation)))
         {
             h.hp -= 15.0 * e * state.research.damage_against(h.kind.species());
             b.turret_cd = 1.25 / e.max(0.35);
             vfx_ev.send(SpawnVfxEvent::Laser {
-                from: b_tr.translation + Vec3::Y * 2.1,
+                from: b_tr.translation + Vec3::Y * 2.42 + (htr.translation - b_tr.translation).with_y(0.0).normalize_or_zero() * 1.2,
                 to: htr.translation + Vec3::Y * 0.7,
                 color: Color::srgb(1.0, 0.55, 0.12),
             });

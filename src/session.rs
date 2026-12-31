@@ -620,9 +620,9 @@ mod tests {
         app.world_mut().resource_mut::<GameSession>().reset_requested = true;
         go_to(&mut app, AppScreen::Playing);
         app.world_mut()
-            .run_system_once(|mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, shared: Res<SharedMaterials>| {
+            .run_system_once(|mut commands: Commands, shared: Res<SharedMaterials>| {
                 for (kind, x, built) in [(BuildingType::Room, -9.0, true), (BuildingType::Field, -14.0, true), (BuildingType::Lab, 12.0, true), (BuildingType::Turret, 16.0, false)] {
-                    spawn_building(&mut commands, &mut meshes, &shared, kind, x, 9.0, built);
+                    spawn_building(&mut commands, &shared, kind, x, 9.0, built);
                 }
             })
             .unwrap();

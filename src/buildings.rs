@@ -2,7 +2,6 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::food::Field;
-use crate::props::{crystal_mesh, tuft_mesh};
 use crate::session::NewGameSet;
 use crate::state::{
     height_at, step_grid, AppScreen, BuildingType, ColonyState, DamageBuildingEvent, Weather,
@@ -121,29 +120,33 @@ pub struct FallingDebris {
     pub life: f32,
 }
 
-/// Dessus du plancher, au-dessus du pied du bâtiment.
-pub const DECK_TOP: f32 = 0.16;
-
-/// Demi-taille du plancher sur lequel on marche.
-pub fn deck(kind: BuildingType) -> Option<Vec2> {
-    match kind {
-        BuildingType::Shelter => Some(Vec2::new(2.0, 1.7)),
-        BuildingType::Depot => Some(Vec2::new(1.7, 1.7)),
-        _ => None,
-    }
+/// Surface surélevée sur laquelle on marche : demi-taille, puis hauteur au-dessus du pied du bâtiment.
+pub fn deck(kind: BuildingType) -> Option<(Vec2, f32)> {
+    let (x, z, top) = match kind {
+        BuildingType::Shelter => (2.0, 1.7, 0.16),
+        BuildingType::Depot => (1.7, 1.7, 0.16),
+        BuildingType::Room => (1.5, 1.5, 0.16),
+        BuildingType::Kitchen => (1.5, 1.2, 0.16),
+        BuildingType::Workshop | BuildingType::Lab => (1.7, 1.3, 0.16),
+        BuildingType::Medbay => (1.6, 1.4, 0.16),
+        BuildingType::Leisure => (1.25, 1.25, 0.18),
+        BuildingType::Farm => (2.2, 1.8, 0.14),
+        BuildingType::Field => (2.2, 1.85, 0.40),
+        _ => return None,
+    };
+    Some((Vec2::new(x, z), top))
 }
 
 /// Hauteur du pied : un plancher se pose sur le point le plus haut du terrain, des pilotis comblent le reste.
 pub fn footing(kind: BuildingType, x: f32, z: f32) -> f32 {
-    let half = deck(kind).unwrap_or_default();
+    let Some((half, _)) = deck(kind) else { return height_at(x, z) };
     let steps = [-1.0, 0.0, 1.0];
     let spots = steps.iter().flat_map(|i| steps.iter().map(move |j| height_at(x + i * half.x, z + j * half.y)));
-    if half == Vec2::ZERO { height_at(x, z) } else { spots.fold(f32::MIN, f32::max) }
+    spots.fold(f32::MIN, f32::max)
 }
 
 pub fn spawn_building(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
     shared: &SharedMaterials,
     kind: BuildingType,
     x: f32,
@@ -166,289 +169,47 @@ pub fn spawn_building(
         commands.entity(entity).insert(Field::default());
     }
 
-    if let Some(pieces) = shared.models.pieces(kind) {
-        commands.entity(entity).with_children(|p| {
-            for piece in pieces {
-                let mut part = p.spawn((
-                    BuildingPart {
-                        parent_building: entity,
-                        local_dir: piece.pos.with_y(0.0).normalize_or_zero(),
-                        dmg: 0.0,
-                        core: piece.core,
-                        attached: true,
-                    },
-                    Transform::from_translation(piece.pos),
-                    Visibility::default(),
-                ));
-                if let Some(motion) = piece.motion {
-                    part.insert(motion);
-                }
-                part.with_children(|q| {
-                    for (mesh, material) in &piece.looks {
-                        q.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
-                    }
-                });
-            }
-            if kind == BuildingType::Campfire {
-                p.spawn((
-                    PointLight { color: Color::srgb(1.0, 0.55, 0.2), intensity: 260_000.0, range: 18.0, ..default() },
-                    Transform::from_xyz(0.0, 0.55, 0.0),
-                ));
-            }
-        });
-        return entity;
-    }
-
-    let mut add_part = |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, pos: Vec3, rot: Quat, core: bool| {
-        let dir = Vec3::new(pos.x, 0.0, pos.z).normalize_or_zero();
-        commands.entity(entity).with_children(|p| {
-            p.spawn((
+    commands.entity(entity).with_children(|p| {
+        for piece in shared.models.pieces(kind) {
+            let mut part = p.spawn((
                 BuildingPart {
                     parent_building: entity,
-                    local_dir: dir,
+                    local_dir: piece.pos.with_y(0.0).normalize_or_zero(),
                     dmg: 0.0,
-                    core,
+                    core: piece.core,
                     attached: true,
                 },
-                Mesh3d(mesh),
-                MeshMaterial3d(mat),
-                Transform::from_translation(pos).with_rotation(rot),
+                Transform::from_translation(piece.pos),
+                Visibility::default(),
             ));
-        });
-    };
-
-    // Raccourcis : boîte, cylindre et sphère posés à (x, y, z)
-    use std::f32::consts::{FRAC_PI_2, TAU};
-    let id = Quat::IDENTITY;
-    let v = Vec3::new;
-    let s = shared;
-    match kind {
-        BuildingType::Depot | BuildingType::Shelter | BuildingType::Solar | BuildingType::Condenser | BuildingType::Campfire => {
-            unreachable!("modele fait dans Blender")
-        }
-        BuildingType::Room => {
-            // Petite chambre à un lit, ouverte vers la caméra : tapis, chevet et lampe
-            add_part(meshes.add(Cuboid::new(3.0, 0.3, 3.0)), s.wood.clone(), v(0.0, 0.03, 0.0), id, true);
-            add_part(meshes.add(Cuboid::new(3.0, 1.9, 0.14)), s.sandstone.clone(), v(0.0, 1.1, -1.43), id, false);
-            add_part(meshes.add(Cuboid::new(0.14, 1.9, 2.9)), s.sandstone.clone(), v(-1.43, 1.1, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(0.14, 0.9, 2.9)), s.sandstone.clone(), v(1.43, 0.6, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(3.3, 0.08, 1.3)), s.rust.clone(), v(0.0, 2.12, -0.95), Quat::from_rotation_x(0.12), false);
-            add_part(meshes.add(Cylinder::new(0.85, 0.03)), s.red.clone(), v(0.45, 0.2, 0.55), id, false);
-            add_part(meshes.add(Cuboid::new(1.05, 0.3, 2.0)), s.wood.clone(), v(-0.75, 0.33, -0.3), id, false);
-            add_part(meshes.add(Cuboid::new(0.95, 0.18, 1.9)), s.fabric.clone(), v(-0.75, 0.55, -0.3), id, false);
-            add_part(meshes.add(Cuboid::new(0.97, 0.07, 1.15)), s.aloe.clone(), v(-0.75, 0.66, 0.08), id, false);
-            add_part(meshes.add(Cuboid::new(0.5, 0.55, 0.5)), s.wood.clone(), v(0.2, 0.45, -1.05), id, false);
-            add_part(meshes.add(Sphere::new(0.16)), s.amber.clone(), v(0.2, 0.88, -1.05), id, false);
-        }
-        BuildingType::Table => {
-            add_part(meshes.add(Cuboid::new(2.3, 0.1, 1.1)), s.wood.clone(), v(0.0, 0.8, 0.0), id, true);
-            for (x, z) in [(-0.95, -0.4), (0.95, -0.4), (-0.95, 0.4), (0.95, 0.4)] {
-                add_part(meshes.add(Cuboid::new(0.1, 0.9, 0.1)), s.wood.clone(), v(x, 0.35, z), id, false);
+            if let Some(motion) = piece.motion {
+                part.insert(motion);
             }
-            for (i, (x, z)) in [(-0.6, -0.95), (0.6, -0.95), (-0.6, 0.95), (0.6, 0.95)].into_iter().enumerate() {
-                add_part(meshes.add(Cylinder::new(0.26, 0.55)), s.rust.clone(), v(x, 0.22, z), id, false);
-                let bowl = if i % 2 == 0 { s.sandstone.clone() } else { s.fabric.clone() };
-                add_part(meshes.add(Cylinder::new(0.15, 0.09)), bowl, v(x, 0.89, z * 0.3), id, false);
-            }
-            // Grande toile d'ombrage
-            add_part(meshes.add(Cylinder::new(0.05, 2.7)), s.wood.clone(), v(0.0, 1.35, 0.0), id, false);
-            add_part(meshes.add(Cone::new(1.35, 0.5)), s.red.clone(), v(0.0, 2.75, 0.0), id, false);
-        }
-        BuildingType::Leisure => {
-            // Tapis, plateau de jeu, coussins et tambour
-            add_part(meshes.add(Cylinder::new(1.8, 0.24)), s.red.clone(), v(0.0, 0.04, 0.0), id, true);
-            add_part(meshes.add(Cylinder::new(1.45, 0.02)), s.fabric.clone(), v(0.0, 0.17, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(0.95, 0.35, 0.95)), s.wood.clone(), v(0.0, 0.34, 0.0), id, false);
-            for i in 0..16 {
-                let (x, z) = ((i % 4) as f32 * 0.2 - 0.3, (i / 4) as f32 * 0.2 - 0.3);
-                let tile = if (i % 4 + i / 4) % 2 == 0 { s.basalt.clone() } else { s.sandstone.clone() };
-                add_part(meshes.add(Cuboid::new(0.19, 0.03, 0.19)), tile, v(x, 0.53, z), id, false);
-            }
-            for (x, z) in [(-0.3, 0.1), (0.1, -0.3), (0.3, 0.3)] {
-                add_part(meshes.add(Cylinder::new(0.06, 0.12)), s.crystal.clone(), v(x, 0.6, z), id, false);
-            }
-            for (i, mat) in [&s.red, &s.gourd, &s.aloe].into_iter().enumerate() {
-                let a = 0.6 + i as f32 * 1.7;
-                add_part(meshes.add(Cylinder::new(0.36, 0.18)), mat.clone(), v(a.cos() * 1.15, 0.27, a.sin() * 1.15), id, false);
-            }
-            add_part(meshes.add(Cylinder::new(0.3, 0.6)), s.rust.clone(), v(0.75, 0.46, -1.05), id, false);
-            add_part(meshes.add(Cylinder::new(0.32, 0.06)), s.fabric.clone(), v(0.75, 0.78, -1.05), id, false);
-        }
-        BuildingType::Battery => {
-            add_part(meshes.add(Cuboid::new(2.2, 0.16, 1.3)), s.basalt.clone(), v(0.0, 0.08, 0.0), id, true);
-            for x in [-0.68, 0.0, 0.68] {
-                add_part(meshes.add(Cuboid::new(0.55, 1.05, 0.8)), s.scrap.clone(), v(x, 0.68, 0.0), id, false);
-                add_part(meshes.add(Cuboid::new(0.30, 0.55, 0.04)), s.amber.clone(), v(x, 0.72, 0.42), id, false);
-                add_part(meshes.add(Cylinder::new(0.08, 0.16)), s.rust.clone(), v(x, 1.28, 0.0), id, false);
-            }
-        }
-        BuildingType::Wall => {
-            // Palissade de pieux taillés sur un soubassement de basalte
-            add_part(meshes.add(Cuboid::new(3.4, 0.35, 0.55)), s.basalt.clone(), v(0.0, 0.17, 0.0), id, true);
-            for k in 0..9 {
-                let x = -1.52 + k as f32 * 0.38;
-                let h = 1.55 + ((k * 7) % 4) as f32 * 0.11;
-                add_part(meshes.add(Cylinder::new(0.175, h)), s.wood.clone(), v(x, h * 0.5 + 0.1, 0.0), id, false);
-                add_part(meshes.add(Cone::new(0.175, 0.42)), s.sandstone.clone(), v(x, h + 0.31, 0.0), id, false);
-            }
-            for y in [0.65, 1.3] {
-                add_part(meshes.add(Cuboid::new(3.3, 0.12, 0.1)), s.wood.clone(), v(0.0, y, 0.21), id, false);
-            }
-        }
-        BuildingType::Turret => {
-            // Mirador de bois surmonté d'un canon
-            add_part(meshes.add(Cuboid::new(1.9, 0.2, 1.9)), s.basalt.clone(), v(0.0, 0.1, 0.0), id, true);
-            for (x, z) in [(-0.75, -0.75), (0.75, -0.75), (-0.75, 0.75), (0.75, 0.75)] {
-                add_part(meshes.add(Cylinder::new(0.11, 1.5)), s.wood.clone(), v(x, 0.85, z), id, false);
-            }
-            for r in [0.85, -0.85] {
-                add_part(meshes.add(Cuboid::new(0.08, 1.9, 0.08)), s.wood.clone(), v(0.0, 0.85, 0.78), Quat::from_rotation_z(r), false);
-            }
-            add_part(meshes.add(Cuboid::new(1.9, 0.14, 1.9)), s.wood.clone(), v(0.0, 1.62, 0.0), id, false);
-            add_part(meshes.add(Cylinder::new(0.28, 0.4)), s.scrap.clone(), v(0.0, 1.85, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(0.65, 0.45, 0.9)), s.rust.clone(), v(0.0, 2.2, 0.0), id, false);
-            add_part(meshes.add(Cylinder::new(0.09, 1.3)), s.scrap.clone(), v(0.0, 2.25, 0.9), Quat::from_rotation_x(FRAC_PI_2), false);
-            add_part(meshes.add(Sphere::new(0.13)), s.crystal.clone(), v(0.0, 2.52, -0.1), id, false);
-        }
-        BuildingType::Farm => {
-            // Parcelle labourée : sillons, plants et bornes blanches
-            add_part(meshes.add(Cuboid::new(4.4, 0.12, 3.6)), s.soil.clone(), v(0.0, 0.05, 0.0), id, true);
-            for row in 0..3 {
-                let z = -1.15 + row as f32 * 1.15;
-                add_part(meshes.add(Cuboid::new(4.0, 0.12, 0.55)), s.soil.clone(), v(0.0, 0.14, z), id, false);
-                for col in 0..5 {
-                    let x = -1.65 + col as f32 * 0.82;
-                    let seed = (row * 5 + col) as u64;
-                    add_part(meshes.add(tuft_mesh(13, 0.42, 0.72, seed)), s.plant.clone(), v(x, 0.18, z), id, false);
+            part.with_children(|q| {
+                for (mesh, material) in &piece.looks {
+                    q.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
                 }
-            }
-            for k in 0..22 {
-                let (x, z) = if k < 12 {
-                    (-2.4 + (k % 6) as f32 * 0.96, if k < 6 { -2.0 } else { 2.0 })
-                } else {
-                    (if k < 17 { -2.4 } else { 2.4 }, -1.35 + ((k - 12) % 5) as f32 * 0.68)
-                };
-                add_part(meshes.add(Cuboid::new(0.16, 0.1, 0.16)), s.fabric.clone(), v(x, 0.06, z), id, false);
-            }
+            });
         }
-        BuildingType::Field => {
-            // Trois buttes de terre entre des planches, avec piquets et rigole ; les plants viennent de `food.rs`
-            add_part(meshes.add(Cuboid::new(4.4, 0.9, 3.7)), s.soil.clone(), v(0.0, -0.15, 0.0), id, true);
-            for z in [-1.15, 0.0, 1.15] {
-                add_part(meshes.add(Cuboid::new(4.0, 0.16, 0.7)), s.soil.clone(), v(0.0, 0.36, z), id, false);
-            }
-            for z in [-1.88, 1.88] {
-                add_part(meshes.add(Cuboid::new(4.6, 0.9, 0.1)), s.wood.clone(), v(0.0, -0.05, z), id, false);
-            }
-            for x in [-2.25, 2.25] {
-                add_part(meshes.add(Cuboid::new(0.1, 0.9, 3.7)), s.wood.clone(), v(x, -0.05, 0.0), id, false);
-                for z in [-1.88, 1.88] {
-                    add_part(meshes.add(Cylinder::new(0.07, 0.9)), s.wood.clone(), v(x, 0.45, z), id, false);
-                }
-            }
+        if kind == BuildingType::Campfire {
+            p.spawn((
+                PointLight { color: Color::srgb(1.0, 0.55, 0.2), intensity: 260_000.0, range: 18.0, ..default() },
+                Transform::from_xyz(0.0, 0.55, 0.0),
+            ));
         }
-        BuildingType::Kitchen => {
-            add_part(meshes.add(Cuboid::new(3.0, 0.14, 2.4)), s.sandstone.clone(), v(0.0, 0.07, 0.0), id, true);
-            add_part(meshes.add(Cuboid::new(3.0, 1.5, 0.12)), s.rust.clone(), v(0.0, 0.85, -1.14), id, false);
-            add_part(meshes.add(Cuboid::new(1.5, 0.75, 0.7)), s.wood.clone(), v(-0.6, 0.5, -0.65), id, false);
-            add_part(meshes.add(Cuboid::new(1.6, 0.08, 0.8)), s.sandstone.clone(), v(-0.6, 0.91, -0.65), id, false);
-            add_part(meshes.add(Cuboid::new(0.85, 0.85, 0.75)), s.basalt.clone(), v(0.85, 0.55, -0.65), id, false);
-            add_part(meshes.add(Cuboid::new(0.45, 0.28, 0.04)), s.amber.clone(), v(0.85, 0.45, -0.26), id, false);
-            add_part(meshes.add(Cylinder::new(0.26, 0.3)), s.scrap.clone(), v(0.85, 1.12, -0.65), id, false);
-            add_part(meshes.add(Cylinder::new(0.1, 1.5)), s.scrap.clone(), v(1.2, 1.7, -0.95), id, false);
-            add_part(meshes.add(Cylinder::new(0.3, 0.7)), s.wood.clone(), v(-1.1, 0.49, 0.6), id, false);
-        }
-        BuildingType::Medbay => {
-            add_part(meshes.add(Cuboid::new(3.2, 0.14, 2.8)), s.scrap.clone(), v(0.0, 0.07, 0.0), id, true);
-            // Tente en deux pans, ouverte à l'avant
-            for (x, r) in [(-0.85, -0.75), (0.85, 0.75)] {
-                add_part(meshes.add(Cuboid::new(2.5, 0.07, 2.3)), s.fabric.clone(), v(x, 1.15, -0.2), Quat::from_rotation_z(-r), false);
-            }
-            for (w, h) in [(0.75, 0.24), (0.24, 0.75)] {
-                add_part(meshes.add(Cuboid::new(w, h, 0.06)), s.red.clone(), v(0.0, 2.55, 0.98), id, false);
-            }
-            add_part(meshes.add(Cuboid::new(0.08, 0.9, 0.05)), s.scrap.clone(), v(0.0, 2.2, 0.92), id, false);
-            add_part(meshes.add(Cuboid::new(0.85, 0.42, 1.8)), s.fabric.clone(), v(0.0, 0.36, 0.1), id, false);
-        }
-        BuildingType::Workshop => {
-            add_part(meshes.add(Cuboid::new(3.4, 0.14, 2.6)), s.basalt.clone(), v(0.0, 0.07, 0.0), id, true);
-            add_part(meshes.add(Cuboid::new(3.4, 1.7, 0.12)), s.rust.clone(), v(0.0, 0.95, -1.24), id, false);
-            for x in [-1.6, 1.6] {
-                add_part(meshes.add(Cylinder::new(0.08, 2.3)), s.wood.clone(), v(x, 1.15, 1.1), id, false);
-            }
-            add_part(meshes.add(Cuboid::new(3.7, 0.08, 1.5)), s.scrap.clone(), v(0.0, 2.05, -0.75), Quat::from_rotation_x(0.14), false);
-            add_part(meshes.add(Cuboid::new(2.0, 0.12, 0.8)), s.wood.clone(), v(-0.4, 0.95, 0.1), id, false);
-            for x in [-1.3, 0.5] {
-                add_part(meshes.add(Cuboid::new(0.12, 0.8, 0.7)), s.wood.clone(), v(x, 0.52, 0.1), id, false);
-            }
-            add_part(meshes.add(Cuboid::new(0.5, 0.22, 0.25)), s.scrap.clone(), v(-0.8, 1.12, 0.1), id, false);
-            add_part(meshes.add(Torus::new(0.26, 0.44)), s.scrap.clone(), v(1.25, 0.62, 0.3), Quat::from_rotation_x(FRAC_PI_2), false);
-            add_part(meshes.add(Sphere::new(0.12)), s.amber.clone(), v(0.1, 1.15, 0.1), id, false);
-        }
-        BuildingType::Lab => {
-            // Bureau sous un auvent : microscope, carnets, spécimen sous verre et étagère de plantes
-            add_part(meshes.add(Cuboid::new(3.4, 0.14, 2.6)), s.sandstone.clone(), v(0.0, 0.07, 0.0), id, true);
-            add_part(meshes.add(Cuboid::new(3.4, 1.7, 0.12)), s.wood.clone(), v(0.0, 0.95, -1.24), id, false);
-            for x in [-1.6, 1.6] {
-                add_part(meshes.add(Cylinder::new(0.08, 2.3)), s.wood.clone(), v(x, 1.15, 1.1), id, false);
-            }
-            add_part(meshes.add(Cuboid::new(3.7, 0.06, 1.5)), s.fabric.clone(), v(0.0, 2.05, -0.75), Quat::from_rotation_x(0.14), false);
-            add_part(meshes.add(Cuboid::new(2.2, 0.1, 0.9)), s.wood.clone(), v(-0.35, 0.92, 0.15), id, false);
-            for (x, z) in [(-1.35, -0.2), (0.65, -0.2), (-1.35, 0.5), (0.65, 0.5)] {
-                add_part(meshes.add(Cuboid::new(0.1, 0.76, 0.1)), s.wood.clone(), v(x, 0.52, z), id, false);
-            }
-            // Microscope
-            add_part(meshes.add(Cuboid::new(0.34, 0.06, 0.4)), s.basalt.clone(), v(-0.95, 1.0, 0.15), id, false);
-            add_part(meshes.add(Cylinder::new(0.08, 0.5)), s.scrap.clone(), v(-0.95, 1.28, 0.12), Quat::from_rotation_x(0.4), false);
-            // Carnets et spécimen
-            add_part(meshes.add(Cuboid::new(0.36, 0.07, 0.28)), s.red.clone(), v(-0.35, 1.0, 0.3), Quat::from_rotation_y(0.3), false);
-            add_part(meshes.add(Cuboid::new(0.34, 0.05, 0.26)), s.fabric.clone(), v(-0.35, 1.06, 0.3), Quat::from_rotation_y(-0.1), false);
-            add_part(meshes.add(Cylinder::new(0.2, 0.06)), s.basalt.clone(), v(0.35, 1.0, 0.1), id, false);
-            add_part(meshes.add(crystal_mesh(0.1, 0.42)), s.crystal.clone(), v(0.35, 1.02, 0.1), id, false);
-            // Étagère de plantes
-            add_part(meshes.add(Cuboid::new(0.55, 1.1, 0.9)), s.wood.clone(), v(1.3, 0.69, -0.6), id, false);
-            for (z, seed) in [(-0.85, 31), (-0.4, 32)] {
-                add_part(meshes.add(Cylinder::new(0.14, 0.2)), s.rust.clone(), v(1.3, 1.34, z), id, false);
-                add_part(meshes.add(tuft_mesh(9, 0.24, 0.45, seed)), s.plant.clone(), v(1.3, 1.42, z), id, false);
-            }
-        }
-        BuildingType::Collector => {
-            // Mât de recherche à trépied et coupole
-            add_part(meshes.add(Cylinder::new(0.8, 0.2)), s.basalt.clone(), v(0.0, 0.1, 0.0), id, true);
-            for k in 0..3 {
-                let turn = Quat::from_rotation_y(k as f32 / 3.0 * TAU);
-                add_part(meshes.add(Cylinder::new(0.05, 1.7)), s.red.clone(), turn * v(0.42, 0.8, 0.0), turn * Quat::from_rotation_z(0.42), false);
-            }
-            add_part(meshes.add(Cylinder::new(0.07, 3.0)), s.scrap.clone(), v(0.0, 1.7, 0.0), id, false);
-            add_part(meshes.add(ConicalFrustum { radius_top: 0.85, radius_bottom: 0.15, height: 0.4 }), s.fabric.clone(), v(0.0, 3.2, 0.2), Quat::from_rotation_x(0.7), false);
-            add_part(meshes.add(Sphere::new(0.16)), s.crystal.clone(), v(0.0, 3.5, 0.5), id, false);
-        }
-        BuildingType::Absorber => {
-            add_part(meshes.add(Cylinder::new(1.2, 0.25)), s.basalt.clone(), v(0.0, 0.12, 0.0), id, true);
-            add_part(meshes.add(crystal_mesh(0.42, 2.4)), s.crystal.clone(), v(0.0, 0.25, 0.0), id, false);
-            for (y, r) in [(0.9, 0.95), (1.5, 0.8), (2.1, 0.65)] {
-                add_part(meshes.add(Torus::new(r - 0.07, r + 0.07)), s.scrap.clone(), v(0.0, y, 0.0), id, false);
-            }
-        }
-        BuildingType::Pylon => {
-            add_part(meshes.add(Cylinder::new(0.6, 0.25)), s.basalt.clone(), v(0.0, 0.12, 0.0), id, true);
-            add_part(meshes.add(Cylinder::new(0.1, 3.6)), s.wood.clone(), v(0.0, 2.0, 0.0), id, false);
-            add_part(meshes.add(Cuboid::new(1.5, 0.1, 0.1)), s.wood.clone(), v(0.0, 3.4, 0.0), id, false);
-        }
-    }
+    });
     entity
 }
 
 fn spawn_starting_base(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
     shared: Res<SharedMaterials>,
 ) {
-    spawn_building(&mut commands, &mut meshes, &shared, BuildingType::Depot, 0.0, 0.0, true);
-    spawn_building(&mut commands, &mut meshes, &shared, BuildingType::Campfire, 4.0, 3.0, true);
-    spawn_building(&mut commands, &mut meshes, &shared, BuildingType::Shelter, -5.0, 2.0, true);
-    spawn_building(&mut commands, &mut meshes, &shared, BuildingType::Solar, 5.0, -5.0, true);
-    spawn_building(&mut commands, &mut meshes, &shared, BuildingType::Condenser, -3.0, -6.0, true);
+    spawn_building(&mut commands, &shared, BuildingType::Depot, 0.0, 0.0, true);
+    spawn_building(&mut commands, &shared, BuildingType::Campfire, 4.0, 3.0, true);
+    spawn_building(&mut commands, &shared, BuildingType::Shelter, -5.0, 2.0, true);
+    spawn_building(&mut commands, &shared, BuildingType::Solar, 5.0, -5.0, true);
+    spawn_building(&mut commands, &shared, BuildingType::Condenser, -3.0, -6.0, true);
 }
 
 /// Dégâts dynamiques localisés : les pièces exposées à l'impact encaissent, s'inclinent et se détachent en débris !
