@@ -55,6 +55,7 @@ pub enum BuildingType {
     Bench,
     Fence,
     Watchtower,
+    Gate,
 }
 
 /// Onglets du menu de construction.
@@ -87,7 +88,7 @@ impl BuildCategory {
             Self::Energy => &[Solar, Battery],
             Self::Supplies => &[Condenser, Field, Farm, Kitchen],
             Self::Production => &[Lab, Furnace, Bench, Workshop, Medbay, Collector],
-            Self::Defense => &[Fence, Wall, Watchtower, Turret, Absorber],
+            Self::Defense => &[Fence, Gate, Wall, Watchtower, Turret, Absorber],
         }
     }
 }
@@ -105,6 +106,7 @@ impl BuildingType {
             Self::Collector => "Collecteur",
             Self::Wall => "Mur basalte",
             Self::Fence => "Cloture",
+            Self::Gate => "Portail",
             Self::Watchtower => "Tour de guet",
             Self::Turret => "Tourelle",
             Self::Absorber => "Absorbeur",
@@ -134,6 +136,7 @@ impl BuildingType {
             Self::Collector => "Science + cristaux + 6W (bruyant)",
             Self::Wall => "Arrete les creatures au sol, 2 fois plus solide qu'une cloture",
             Self::Fence => "Arrete les creatures au sol tant qu'elle tient",
+            Self::Gate => "Vos colons passent, les creatures non ; se pose aussi a la place d'une cloture",
             Self::Watchtower => "Un tireur y monte pendant une attaque : il voit loin et reste hors d'atteinte des creatures au sol",
             Self::Turret => "Defense auto contre la faune (6W)",
             Self::Absorber => "Etouffe le bruit du camp, qui attire les attaques (5W)",
@@ -164,6 +167,7 @@ impl BuildingType {
             Self::Collector => (0.0, 0.0, 8.0, 0.0),
             Self::Wall => (0.0, 6.0, 0.0, 0.0),
             Self::Fence => (3.0, 0.0, 0.0, 0.0),
+            Self::Gate => (8.0, 0.0, 0.0, 0.0),
             Self::Watchtower => (18.0, 8.0, 0.0, 0.0),
             Self::Turret => (0.0, 0.0, 0.0, 0.0),
             Self::Absorber => (0.0, 0.0, 15.0, 0.0),
@@ -197,6 +201,7 @@ impl BuildingType {
         match self {
             Self::Wall => 260.0,
             Self::Fence => 120.0,
+            Self::Gate => 160.0,
             Self::Watchtower => 150.0,
             Self::Depot => 150.0,
             Self::Shelter => 120.0,
@@ -235,6 +240,11 @@ impl BuildingType {
 
     /// Arrête les créatures au sol ; se tourne et s'aligne en ligne.
     pub fn is_barrier(self) -> bool {
+        self.stops_crew() || self == Self::Gate
+    }
+
+    /// Arrête aussi les colons, qui doivent passer par un portail.
+    pub fn stops_crew(self) -> bool {
         matches!(self, Self::Fence | Self::Wall)
     }
 
@@ -242,7 +252,7 @@ impl BuildingType {
         match self {
             Self::Shelter | Self::Depot | Self::Farm | Self::Field => 2.0,
             Self::Furnace => 1.6,
-            Self::Wall | Self::Fence | Self::Watchtower | Self::Workshop | Self::Bench | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
+            Self::Wall | Self::Fence | Self::Gate | Self::Watchtower | Self::Workshop | Self::Bench | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
             _ => 1.3,

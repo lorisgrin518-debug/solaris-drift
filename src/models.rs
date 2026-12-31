@@ -3,6 +3,7 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageS
 use bevy::prelude::*;
 
 use crate::buildings::Building;
+use crate::colonists::Colonist;
 use crate::fauna::{HostileCreature, TURRET_RANGE};
 use crate::state::{AppScreen, BuildingType};
 
@@ -10,11 +11,11 @@ pub struct ModelsPlugin;
 
 impl Plugin for ModelsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (shrink_textures.run_if(resource_exists::<RawTextures>), (animate, aim).run_if(in_state(AppScreen::Playing))));
+        app.add_systems(Update, (shrink_textures.run_if(resource_exists::<RawTextures>), (animate, aim, open_gates).run_if(in_state(AppScreen::Playing))));
     }
 }
 
-const LISTS: [(BuildingType, &str, &str); 24] = [
+const LISTS: [(BuildingType, &str, &str); 25] = [
     (BuildingType::Depot, "depot", include_str!("../assets/batiments/Depot.json")),
     (BuildingType::Shelter, "shelter", include_str!("../assets/batiments/Shelter.json")),
     (BuildingType::Solar, "solar", include_str!("../assets/batiments/Solar.json")),
@@ -38,6 +39,7 @@ const LISTS: [(BuildingType, &str, &str); 24] = [
     (BuildingType::Furnace, "furnace", include_str!("../assets/batiments/Furnace.json")),
     (BuildingType::Bench, "bench", include_str!("../assets/batiments/Bench.json")),
     (BuildingType::Fence, "fence", include_str!("../assets/batiments/Fence.json")),
+    (BuildingType::Gate, "gate", include_str!("../assets/batiments/Gate.json")),
     (BuildingType::Watchtower, "watchtower", include_str!("../assets/batiments/Watchtower.json")),
 ];
 const DECOR: [(&str, &str); 43] = [
@@ -125,6 +127,8 @@ pub enum Motion {
     Sweep,
     /// Canon de tourelle, tourné vers sa cible.
     Aim,
+    /// Battant de portail.
+    Door,
     Flame,
 }
 
@@ -227,6 +231,7 @@ impl BuildingModels {
                         "anneau" => Some(Motion::Orbit),
                         "balaie" => Some(Motion::Sweep),
                         "vise" => Some(Motion::Aim),
+                        "battant" => Some(Motion::Door),
                         "flamme" => Some(Motion::Flame),
                         "" => None,
                         other => panic!("mouvement inconnu : {other}"),
@@ -287,7 +292,7 @@ fn animate(time: Res<Time>, mut parts: Query<(&Motion, &mut Transform)>) {
             Motion::Grind => tr.rotation = Quat::from_rotation_x(t * 2.2),
             Motion::Orbit => tr.rotation = Quat::from_rotation_y(t * 0.7 * if tr.translation.y > 1.3 { -1.0 } else { 1.0 }),
             Motion::Sweep => tr.rotation = Quat::from_rotation_y((t * 0.25).sin() * 1.1),
-            Motion::Aim => {}
+            Motion::Aim | Motion::Door => {}
             Motion::Flame => {
                 let p = tr.translation.x * 37.0 + tr.translation.z * 53.0;
                 let beat = (t * 9.0 + p).sin() * 0.5 + (t * 14.3 + p * 1.7).sin() * 0.3;
@@ -295,6 +300,21 @@ fn animate(time: Res<Time>, mut parts: Query<(&Motion, &mut Transform)>) {
                 tr.rotation = Quat::from_rotation_y(t * 1.1 + p);
             }
         }
+    }
+}
+
+/// Les portails s'ouvrent quand un colon arrive, et se referment derrière lui.
+fn open_gates(
+    time: Res<Time>,
+    crew: Query<(&Colonist, &Transform), Without<Motion>>,
+    sites: Query<&Transform, (With<Building>, Without<Motion>)>,
+    mut doors: Query<(&Motion, &Parent, &mut Transform)>,
+) {
+    for (motion, parent, mut door) in &mut doors {
+        let (Motion::Door, Ok(site)) = (motion, sites.get(parent.get())) else { continue };
+        let near = crew.iter().any(|(c, t)| c.is_present() && t.translation.distance(site.translation) < 2.6);
+        let open = if near { 1.7 * door.translation.x.signum() } else { 0.0 };
+        door.rotation = door.rotation.slerp(Quat::from_rotation_y(open), (time.delta_secs() * 7.0).min(1.0));
     }
 }
 

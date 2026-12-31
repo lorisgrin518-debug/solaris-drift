@@ -21,6 +21,7 @@ mod models;
 mod monsters;
 mod mood;
 mod mood_panel;
+mod nav;
 mod outcome;
 mod props;
 mod research;
@@ -109,6 +110,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
-        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin))
+        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin, nav::NavPlugin))
         .run();
 }

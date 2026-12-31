@@ -8,7 +8,7 @@ use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 use crate::buildings::{spawn_building, Building, snap_barrier};
 use crate::colonists::{Away, Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
-use crate::state::{
+use crate::state::{BuildingType, 
     ground_pos, height_at, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
     SpawnVfxEvent, TriggerRaidEvent, MAP_HALF,
 };
@@ -201,8 +201,16 @@ fn update_build_ghost(
             if keys.just_pressed(KeyCode::KeyR) {
                 sel.build_turn = (sel.build_turn + std::f32::consts::FRAC_PI_4) % std::f32::consts::PI;
             }
-            let lines = buildings.iter().filter(|(b, _)| b.kind.is_barrier()).map(|(b, t)| (t.translation, b.turn));
-            let pos = snap_barrier(pos, sel.build_turn, lines);
+            let lines: Vec<(Vec3, f32)> = buildings.iter().filter(|(b, _)| b.kind.is_barrier()).map(|(b, t)| (t.translation, b.turn)).collect();
+            // Un portail prend la place et l'orientation de la clôture survolée
+            let under = lines.iter().copied().find(|(p, _)| kind == BuildingType::Gate && p.distance(pos) < 1.4);
+            let pos = match under {
+                Some((spot, turn)) => {
+                    sel.build_turn = turn;
+                    spot
+                }
+                None => snap_barrier(pos, sel.build_turn, lines.into_iter()),
+            };
             sel.cursor_world = Some(pos);
             tr.translation = pos + Vec3::Y * 0.15;
             tr.scale.z = 0.16;
@@ -254,7 +262,7 @@ fn handle_world_clicks(
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
     buildings: Query<(Entity, &Transform), With<Building>>,
-    barriers: Query<(&Building, &Transform)>,
+    barriers: Query<(Entity, &Building, &Transform)>,
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
     nests: Query<(Entity, &Transform), With<AlienNest>>,
     monoliths: Query<(Entity, &Transform), With<Monolith>>,
@@ -268,16 +276,23 @@ fn handle_world_clicks(
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(kind) = sel.build_mode {
             let spot = sel.cursor_world.unwrap_or(hit);
-            if kind.is_barrier() && barriers.iter().any(|(b, t)| b.kind.is_barrier() && b.turn == sel.build_turn && t.translation.distance(spot) < 1.0) {
+            let under = barriers
+                .iter()
+                .find(|(_, b, t)| kind.is_barrier() && b.kind.is_barrier() && b.turn == sel.build_turn && t.translation.distance(spot) < 1.0)
+                .map(|(e, b, _)| (e, b.kind));
+            if under.is_some_and(|(_, old)| kind != BuildingType::Gate || old == BuildingType::Gate) {
                 state.log("Il y a deja un mur ici.");
             } else if state.can_build(kind) {
                 state.pay_for(kind);
+                if let Some((old, _)) = under {
+                    commands.entity(old).despawn_recursive();
+                }
                 // Un mur se pose là où l'aperçu s'est aligné, puis on enchaîne avec le suivant
                 let (spot, turn) = if kind.is_barrier() { (spot, sel.build_turn) } else { (hit, 0.0) };
                 let e = spawn_building(&mut commands, &shared, kind, spot.x, spot.z, false);
                 commands.entity(e).entry::<Building>().and_modify(move |mut b| b.turn = turn);
                 state.log(format!("Chantier {} lance.", kind.name()));
-                if !kind.is_barrier() {
+                if !kind.stops_crew() {
                     sel.build_mode = None;
                 }
             } else {

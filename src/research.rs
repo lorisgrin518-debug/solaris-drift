@@ -533,7 +533,7 @@ mod tests {
         let r = Research::default();
         let known: Vec<_> = BuildCategory::ALL.iter().flat_map(|c| c.buildings()).filter(|b| r.allows(**b)).copied().collect();
         use BuildingType::*;
-        assert_eq!(known, [Shelter, Table, Campfire, Depot, Field, Lab, Workshop, Fence]);
+        assert_eq!(known, [Shelter, Table, Campfire, Depot, Field, Lab, Workshop, Fence, Gate]);
         let mut all = Research::default();
         all.learn_every_tech();
         assert!(BuildCategory::ALL.iter().flat_map(|c| c.buildings()).all(|b| all.allows(*b)));

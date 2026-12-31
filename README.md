@@ -26,6 +26,7 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Énergie & stockage** : les batteries se chargent le jour et alimentent la base la nuit ; chaque dépôt augmente le stock maximal ; les ruines se déblaient contre 30 % des matériaux.
 - **Fin de partie** : activez les 3 monolithes puis tenez 12 h de jeu jusqu'à l'arrivée des secours. La partie est perdue si tout l'équipage meurt.
 - **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour choisir les plats à garder en stock (cuisinés par un colon), fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie (la Cuisine et l'Atelier doivent être construits et alimentés).
+- **Portail** : les colons contournent clôtures et murs et passent par le portail, qui s'ouvre devant eux ; pendant une attaque, ils se battent à l'abri derrière la clôture.
 - **Attaques des nids** : la première arrive le 3e jour, puis une tous les deux jours environ, de plus en plus grosses et variées, annoncées 6 h à l'avance. Un camp bruyant les fait venir plus vite ; sans nid actif, elles cessent.
 - **Désert qui verdit** : simple décor, la verdure gagne la vallée quand la colonie cultive et condense de l'eau. Les plantes cueillies repoussent.
 - **Combat & Bestiaire 3D** : tirs laser/plasma et étincelles visibles, 3 nids cristallins d'où partent les attaques, 6 espèces hostiles multi-pièces et troupeaux pacifiques **apprivoisables** (Dromacristaux, Fennecs solaires, Carapaces-prismes).

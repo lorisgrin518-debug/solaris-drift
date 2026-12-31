@@ -575,9 +575,24 @@ def watchtower():
     b.piece(); lantern(b,at(1.04,H+1.36,1.16))
     b.piece(); b.beam((-1.06,H+2.1,-1.06),(-1.06,H+3.0,-1.06),.025,'bois',PALE,seg=8); b.sheet(lambda u,v:(-1.05+u*.62,H+2.96-v*.32-.05*u,-1.06+.05*math.sin(u*7)),8,3,'toile',ORANGE,thick=.008)
     return b
+def gate():
+    """Portail : deux poteaux hauts, une traverse, et deux battants qui s'ouvrent."""
+    b=Building(); b.piece(core=True)
+    for s in(-1,1): b.beam((s*1.52,-.8,0),(s*1.50,2.35,0),.12,'bois',WOOD,r2=.10,wob=.025,cuts=6,seg=14); b.ball((.30,.18,.28),at(s*1.52,.03,.02),'pierre',BASALT,wob=.35,sub=2,angle=32); b.cyl(.125,.07,at(s*1.51,1.55,0),'acier',GUN,seg=16); b.cyl(.13,.07,at(s*1.52,.40,0),'acier',GUN,seg=16)
+    b.piece(); b.beam((-1.80,2.24,0),(1.80,2.28,0),.095,'bois',DARK,wob=.02,cuts=6,seg=12); b.box((1.10,.40,.04),at(0,2.22,.11)@rz(.03),'tole',ORANGE,bevel=.012); b.box((.92,.07,.01),at(0,2.22,.135)@rz(.03),'tole',CREAM,bevel=0); b.rivets([at(0,2.22,.135)@rz(.03)@V((x,y,0)) for x in(-.48,.48) for y in(-.14,.14)],.018,'acier',STEEL)
+    b.piece(); lantern(b,at(1.22,1.84,.02))
+    for s in(-1,1):
+        b.piece(move='battant',pivot=(s*1.38,.9,0))
+        for k in range(4): b.box((.30,1.42+.06*((k*3)%2),.05),at(s*(1.20-k*.325),.86,0),'bois',(WOOD,PALE,WOOD,DARK)[k],bevel=.012,wob=.008)
+        for y in(.42,1.26): b.box((1.30,.12,.04),at(s*.72,y,.045),'bois',DARK,bevel=.01)
+        b.beam((s*1.26,.46,.075),(s*.18,1.22,.075),.035,'bois',DARK,seg=8)
+        b.box((.62,.46,.025),at(s*.76,.80,.085)@rz(s*.05),'tole',HULL if s<0 else RUST,bevel=.008); b.rivets([at(s*.76,.80,.10)@rz(s*.05)@V((x,y,0)) for x in(-.26,.26) for y in(-.18,.18)],.016,'acier',STEEL)
+        [b.cyl(.03,.14,at(s*1.38,y,.02),'acier',GUN,seg=10) for y in(.42,1.26)]
+        ring(b,.07,.014,at(s*.20,.88,.08)@rx(math.pi/2),'acier',STEEL,n=14,k=5)
+    return b
 MODELES=dict(Depot=depot,Shelter=shelter,Solar=solar,Condenser=condenser,Campfire=campfire,
     Battery=battery,Pylon=pylon,Collector=collector,Wall=wall,Turret=turret,Absorber=absorber,Farm=farm,Field=field,Kitchen=kitchen,
-    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure,Furnace=furnace,Bench=bench,Fence=fence,Watchtower=watchtower)
+    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure,Furnace=furnace,Bench=bench,Fence=fence,Gate=gate,Watchtower=watchtower)
 def fabrique(modeles):
     out=sys.argv[-1]; name=sys.argv[-2]; R.seed(name); info=modeles[name]().export(f'{out}/{name.lower()}.glb'); json.dump(info,open(f'{out}/{name}.json','w'))
 if __name__=='__main__': fabrique(MODELES)

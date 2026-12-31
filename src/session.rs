@@ -119,7 +119,7 @@ mod tests {
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
             .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin))
-            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin));
+            .add_plugins((crate::awakening::AwakeningPlugin, crate::attacks::AttacksPlugin, crate::nav::NavPlugin));
         app.update();
         app
     }
@@ -835,6 +835,81 @@ mod tests {
         let (line, scrap) = click(650.0, true);
         assert_eq!((line.len(), scrap), (3, 91.0));
         assert!((line[2].1 - std::f32::consts::FRAC_PI_4).abs() < 0.001);
+        // Le portail remplace la clôture qu'il survole, avec son orientation
+        app.world_mut().resource_mut::<Selection>().build_mode = Some(BuildingType::Gate);
+        let mut cursor = app.world_mut().get_mut::<Window>(window).unwrap();
+        cursor.set_cursor_position(Some(Vec2::new(400.0, 400.0)));
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        let world = app.world_mut();
+        let of = |world: &mut World, kind: BuildingType| world.query::<&Building>().iter(world).filter(|b| b.kind == kind).map(|b| b.turn).collect::<Vec<_>>();
+        assert_eq!((of(world, BuildingType::Fence).len(), of(world, BuildingType::Gate)), (2, vec![0.0]));
+        assert_eq!(world.resource::<ColonyState>().scrap, 83.0);
+    }
+
+    /// Entoure le camp d'une clôture carrée, avec un portail au sud.
+    fn fence_in(app: &mut App) {
+        use crate::buildings::BARRIER_HALF;
+        use crate::state::BuildingType;
+        let far = 12.0 * BARRIER_HALF;
+        for k in 0..12 {
+            let s = (k as f32 - 5.5) * 2.0 * BARRIER_HALF;
+            for side in [-far, far] {
+                let kind = if k == 6 && side > 0.0 { BuildingType::Gate } else { BuildingType::Fence };
+                app.world_mut().spawn((Building::built(kind), Transform::from_xyz(s, 0.0, side)));
+                let turned = Building { turn: std::f32::consts::FRAC_PI_2, ..Building::built(BuildingType::Fence) };
+                app.world_mut().spawn((turned, Transform::from_xyz(side, 0.0, s)));
+            }
+        }
+    }
+
+    #[test]
+    fn spearmen_fight_from_behind_the_fence() {
+        use crate::fauna::{spawn_hostile, HostileKind};
+        use crate::state::WeaponKind;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = armed_camp(WeaponKind::Spear);
+        fence_in(&mut app);
+        app.update();
+        app.world_mut().run_system_once(|mut c: Commands| { spawn_hostile(&mut c, HostileKind::Burrower, Vec3::new(-8.0, 0.0, 34.0)); }).unwrap();
+        let mut guarded = false;
+        for _ in 0..60 {
+            run_hours(&mut app, 0.1);
+            let world = app.world_mut();
+            let danger = world.query::<&HostileCreature>().iter(world).any(|h| h.hp > 0.0);
+            for (c, t) in world.query::<(&Colonist, &Transform)>().iter(world) {
+                guarded |= c.status == "Garde la cloture";
+                assert!(!danger || c.status != "Garde la cloture" || t.translation.xz().abs().max_element() < 19.9, "{} est sorti", c.name);
+            }
+        }
+        let world = app.world_mut();
+        assert!(guarded && !world.query::<&HostileCreature>().iter(world).any(|h| h.hp > 0.0));
+        assert!(world.query::<&Colonist>().iter(world).all(|c| c.health > 99.0), "personne n'est touche");
+    }
+
+    #[test]
+    fn a_fenced_crew_still_goes_out_to_work_through_the_gate() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        fence_in(&mut app);
+        let far = 12.0 * crate::buildings::BARRIER_HALF;
+        let (mut last, mut outings): (std::collections::HashMap<Entity, Vec2>, usize) = default();
+        for _ in 0..400 {
+            run_hours(&mut app, 0.08);
+            let world = app.world_mut();
+            for (e, t) in world.query_filtered::<(Entity, &Transform), With<Colonist>>().iter(world) {
+                let (now, inside) = (t.translation.xz(), |p: Vec2| p.abs().max_element() < far);
+                if let Some(before) = last.insert(e, now).filter(|b| inside(*b) != inside(now)) {
+                    outings += 1;
+                    let mid = (before + now) * 0.5;
+                    assert!(mid.distance(Vec2::new(crate::buildings::BARRIER_HALF, far)) < 2.5, "passe a travers la cloture en {mid}");
+                }
+            }
+        }
+        assert!(outings >= 4, "{outings}");
+        assert!(app.world().resource::<ColonyState>().harvested_count > 3);
     }
 
     #[test]

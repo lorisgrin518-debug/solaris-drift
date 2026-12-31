@@ -3,8 +3,9 @@ use bevy::prelude::*;
 use crate::armory::{fill_order, next_order, trim_orders, Gear};
 use crate::industry::{make, next_good, search_wreck, Good};
 use crate::buildings::{BuildStatus, Building, BuildingPart, PERCH};
-use crate::fauna::{bring_down, HostileCreature, PeacefulAnimal};
+use crate::fauna::{bring_down, HostileCreature, HostileKind, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
+use crate::nav::{Nav, Route};
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
 use crate::research::{Topic, SPECIES_SCIENCE};
 use crate::schedule::{Schedule, Slot};
@@ -104,6 +105,8 @@ pub struct Colonist {
     /// En haut d'une tour de guet.
     #[serde(skip)]
     on_watch: bool,
+    #[serde(skip)]
+    route: Route,
     pub away: Away,
     /// Numéro du portrait.
     pub face: usize,
@@ -160,6 +163,7 @@ impl Colonist {
             in_the_dark: false,
             station: None,
             on_watch: false,
+            route: Route::default(),
             away: Away::Here,
             face: 0,
         }
@@ -559,7 +563,8 @@ fn update_colonists(
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut fields: Query<&mut Field>,
     mut animals: Query<(Entity, &mut PeacefulAnimal, &Transform), Without<Colonist>>,
-    hostiles: Query<&Transform, (With<HostileCreature>, Without<Colonist>)>,
+    hostiles: Query<(&HostileCreature, &Transform), Without<Colonist>>,
+    nav: Res<Nav>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
@@ -586,13 +591,21 @@ fn update_colonists(
         .collect();
     let night = state.is_night();
     // Créatures assez proches d'un bâtiment debout pour que tout l'équipage réagisse
-    let foes: Vec<(Vec3, bool)> = hostiles
+    // La dernière valeur dit si la clôture ne suffit pas : elle s'en prend à un bâtiment resté dehors, ou tire par-dessus
+    let foes: Vec<(Vec3, bool, bool)> = hostiles
         .iter()
-        .map(|h| {
+        .map(|(creature, h)| {
             let at_the_gates = buildings
                 .iter()
                 .any(|(_, b, t)| b.status != BuildStatus::Ruined && t.translation.distance(h.translation) < BASE_WATCH);
-            (h.translation, at_the_gates)
+            let loose = creature.kind == HostileKind::Spitter
+                || buildings.iter().any(|(_, b, t)| {
+                    b.status != BuildStatus::Ruined
+                        && !b.kind.is_barrier()
+                        && t.translation.distance(h.translation) < 5.0
+                        && !nav.between(h.translation, t.translation)
+                });
+            (h.translation, at_the_gates, loose)
         })
         .collect();
     let mut deaths = 0;
@@ -673,7 +686,7 @@ fn update_colonists(
         if let Some((status, goal, next)) = stage {
             c.status = status;
             c.progress = 0.0;
-            move_toward(&mut tr, goal, 4.2 * dt, &mut c.walk_phase);
+            move_toward(&mut tr, goal, 4.2 * dt, &mut c, &nav);
             if goal.with_y(0.0).distance(tr.translation.with_y(0.0)) < 1.5 {
                 c.away = next;
             }
@@ -747,7 +760,7 @@ fn update_colonists(
             };
             let Some((victim, goal)) = goal else { continue };
             if here.with_y(0.0).distance(goal.with_y(0.0)) > 2.4 {
-                move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c, &nav);
                 continue;
             }
             c.work_timer += dt;
@@ -770,9 +783,10 @@ fn update_colonists(
         let here = tr.translation;
         let foe = foes
             .iter()
-            .filter(|(p, at_the_gates)| available && (*at_the_gates || p.distance(here) < SELF_WATCH))
-            .map(|(p, _)| *p)
-            .min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+            .filter(|(p, at_the_gates, _)| available && (*at_the_gates || p.distance(here) < SELF_WATCH))
+            .map(|(p, _, loose)| (*p, *loose))
+            .min_by(|a, b| a.0.distance(here).total_cmp(&b.0.distance(here)));
+        let (foe, loose) = (foe.map(|f| f.0), foe.is_some_and(|f| f.1));
 
         // Repas : à table si possible, sur place si la faim presse
         if c.food < 30.0 && has_food(&state) {
@@ -782,7 +796,7 @@ fn update_colonists(
                 Some(goal) if goal.distance(tr.translation) > 2.6 => {
                     c.status = "Va manger";
                     c.set_job(None);
-                    move_toward(&mut tr, goal, 3.6 * spd_mult * dt, &mut c.walk_phase);
+                    move_toward(&mut tr, goal, 3.6 * spd_mult * dt, &mut c, &nav);
                     continue;
                 }
                 Some(_) => c.eat(&mut state, Cause::AtTable),
@@ -809,7 +823,7 @@ fn update_colonists(
                 c.resting = false;
                 if spot.with_y(0.0).distance(tr.translation.with_y(0.0)) > 0.9 {
                     c.status = "Rejoint la tour";
-                    move_toward(&mut tr, spot, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                    move_toward(&mut tr, spot, 3.8 * spd_mult * dt, &mut c, &nav);
                 } else {
                     c.status = "Fait le guet";
                     c.on_watch = true;
@@ -826,8 +840,15 @@ fn update_colonists(
                 c.set_job(None);
                 c.resting = false;
                 // `colonist_combat` tire dès que la créature est à portée
-                if gap > c.attack_range() * 0.8 {
-                    move_toward(&mut tr, foe, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                let shelter = nav.shelter_from(here, foe).filter(|_| !loose);
+                if let Some(spot) = shelter {
+                    // Derrière la clôture : on frappe à travers, sans sortir
+                    c.status = "Garde la cloture";
+                    if gap > c.attack_range() * 0.8 && spot.distance(here) > 0.4 {
+                        move_toward(&mut tr, spot, 3.8 * spd_mult * dt, &mut c, &nav);
+                    }
+                } else if gap > c.attack_range() * 0.8 {
+                    move_toward(&mut tr, foe, 3.8 * spd_mult * dt, &mut c, &nav);
                 }
                 continue;
             }
@@ -835,8 +856,13 @@ fn update_colonists(
                 c.status = "Fuit";
                 c.set_job(None);
                 c.resting = false;
-                let away = (here - foe).with_y(0.0).try_normalize().unwrap_or(Vec3::X);
-                move_toward(&mut tr, here + away * 6.0, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                // Le plus loin possible, sans se jeter contre une clôture
+                let away = (0..8)
+                    .map(|k| here + Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_4) * (Vec3::X * 6.0))
+                    .filter(|p| !nav.between(here, *p))
+                    .max_by(|a, b| a.distance(foe).total_cmp(&b.distance(foe)))
+                    .unwrap_or(here);
+                move_toward(&mut tr, away, 3.8 * spd_mult * dt, &mut c, &nav);
                 continue;
             }
         }
@@ -851,7 +877,7 @@ fn update_colonists(
             c.progress = c.rest / 100.0;
             if let Some(goal) = bed_far {
                 c.status = "Va dormir";
-                move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.status = if room.is_some() { "Dort (chambre)" } else if bed.is_some() { "Dort (abri)" } else { "Dort dehors" };
                 if room.is_some() {
@@ -866,7 +892,7 @@ fn update_colonists(
         // Mode Alerte 1 clic : retour immédiat au poste défensif
         if state.alert {
             c.status = "Poste defensif";
-            move_toward(&mut tr, c.post, 3.8 * spd_mult * dt, &mut c.walk_phase);
+            move_toward(&mut tr, c.post, 3.8 * spd_mult * dt, &mut c, &nav);
             continue;
         }
 
@@ -878,7 +904,7 @@ fn update_colonists(
             ColonistOrder::MoveTo(goal) => {
                 c.status = "En deplacement";
                 if tr.translation.distance(goal) > 0.7 {
-                    move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                    move_toward(&mut tr, goal, 3.8 * spd_mult * dt, &mut c, &nav);
                 } else {
                     c.order = ColonistOrder::Auto;
                     c.status = "Pret";
@@ -902,7 +928,7 @@ fn update_colonists(
                     c.status = "Recolte (ordre)";
                     let n_pos = ntr.translation;
                     if tr.translation.distance(n_pos) > 2.3 {
-                        move_toward(&mut tr, n_pos, 3.4 * spd_mult * dt, &mut c.walk_phase);
+                        move_toward(&mut tr, n_pos, 3.4 * spd_mult * dt, &mut c, &nav);
                     } else {
                         c.work_timer += c.practice(skill, work, &mut state);
                         c.progress = c.work_timer / 3.5;
@@ -931,7 +957,7 @@ fn update_colonists(
                     }
                     c.status = "Attaque nid";
                     if tr.translation.distance(ntr.translation) > c.attack_range() {
-                        move_toward(&mut tr, ntr.translation, 3.4 * spd_mult * dt, &mut c.walk_phase);
+                        move_toward(&mut tr, ntr.translation, 3.4 * spd_mult * dt, &mut c, &nav);
                     } else {
                         c.work_timer += dt;
                         if c.work_timer >= 1.0 {
@@ -961,7 +987,7 @@ fn update_colonists(
                     }
                     c.status = "Active monolithe";
                     if tr.translation.distance(mtr.translation) > 3.5 {
-                        move_toward(&mut tr, mtr.translation, 3.4 * dt, &mut c.walk_phase);
+                        move_toward(&mut tr, mtr.translation, 3.4 * dt, &mut c, &nav);
                     } else {
                         mono.progress = (mono.progress + dt / 10.0).min(1.0);
                         c.progress = mono.progress;
@@ -1054,14 +1080,14 @@ fn update_colonists(
                 let fun = nearest_of(&games, here);
                 if let Some(goal) = fun.or(fire.copied()) {
                     if goal.distance(here) > if fun.is_some() { 2.4 } else { 3.5 } {
-                        move_toward(&mut tr, goal, 3.1 * spd_mult * dt, &mut c.walk_phase);
+                        move_toward(&mut tr, goal, 3.1 * spd_mult * dt, &mut c, &nav);
                     } else {
                         c.mood.remember(if fun.is_some() { Cause::Fun } else { Cause::Fireside });
                     }
                 }
             } else if let Some(fire) = fire.filter(|_| night && !near_fire) {
                 c.status = "Rejoint le feu";
-                move_toward(&mut tr, *fire, 3.1 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, *fire, 3.1 * spd_mult * dt, &mut c, &nav);
             }
             continue;
         };
@@ -1073,7 +1099,7 @@ fn update_colonists(
         if job == Job::Heal {
             c.status = "Soigne";
             if tr.translation.distance(target_pos) > 1.8 {
-                move_toward(&mut tr, target_pos, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.8 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.work_timer += c.practice(Skill::Medicine, work, &mut state);
                 c.progress = c.work_timer / 4.0;
@@ -1086,7 +1112,7 @@ fn update_colonists(
         } else if job == Job::Cook {
             c.status = "Cuisine";
             if tr.translation.distance(target_pos) > 2.2 {
-                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.work_timer += c.practice(Skill::Cooking, work, &mut state);
                 c.progress = c.work_timer / 5.0;
@@ -1101,7 +1127,7 @@ fn update_colonists(
             c.status = "Fabrique";
             let station = buildings.get(target).map(|(_, b, _)| b.kind);
             if tr.translation.distance(target_pos) > 2.4 {
-                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c, &nav);
             } else if let Some(gear) = next_order(&state).filter(|_| station == Ok(BuildingType::Workshop)) {
                 c.work_timer += c.practice(Skill::Construction, work, &mut state);
                 c.progress = (c.work_timer / gear.work()).min(1.0);
@@ -1125,7 +1151,7 @@ fn update_colonists(
         } else if job == Job::Hunt {
             c.status = "Chasse";
             if tr.translation.distance(target_pos) > c.attack_range() * 0.8 {
-                move_toward(&mut tr, target_pos, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.8 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.work_timer += dt;
                 if c.work_timer >= 1.0 {
@@ -1148,7 +1174,7 @@ fn update_colonists(
         } else if job == Job::Study {
             c.status = "Etudie";
             if tr.translation.distance(target_pos) > 2.4 {
-                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c, &nav);
             } else if let (Some(topic), Ok((_, lab, _))) = (state.research.topic(), buildings.get(target)) {
                 let useful = c.practice(Skill::Science, work, &mut state) * lab.efficiency();
                 let finished = state.research.advance(useful);
@@ -1169,7 +1195,7 @@ fn update_colonists(
             let (b_ent, b_pos, is_build) = (target, target_pos, job == Job::Build);
             c.status = if is_build { "Construit" } else { "Repare" };
             if tr.translation.distance(b_pos) > 2.5 {
-                move_toward(&mut tr, b_pos, 3.3 * dt, &mut c.walk_phase);
+                move_toward(&mut tr, b_pos, 3.3 * dt, &mut c, &nav);
             } else if let Ok((_, mut b, _)) = buildings.get_mut(b_ent) {
                 let work = c.practice(Skill::Construction, work, &mut state);
                 if is_build {
@@ -1202,7 +1228,7 @@ fn update_colonists(
         } else if let Ok(mut field) = fields.get_mut(target) {
             c.status = if field.ripe() { "Recolte le champ" } else { "Seme" };
             if tr.translation.distance(target_pos) > 2.4 {
-                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.work_timer += c.practice(Skill::Botany, work, &mut state);
                 c.progress = c.work_timer / 4.0;
@@ -1215,7 +1241,7 @@ fn update_colonists(
             let (n_ent, n_pos) = (target, target_pos);
             c.status = if job == Job::Gather { "Cueille" } else { "Extrait" };
             if tr.translation.distance(n_pos) > 2.2 {
-                move_toward(&mut tr, n_pos, 3.1 * dt, &mut c.walk_phase);
+                move_toward(&mut tr, n_pos, 3.1 * dt, &mut c, &nav);
             } else {
                 c.work_timer += c.practice(job.skill(), work, &mut state);
                 c.progress = c.work_timer / 3.8;
@@ -1306,7 +1332,7 @@ fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32,
 }
 
 /// Écarte doucement les colons qui se superposent.
-fn separate_colonists(time: Res<Time>, state: Res<ColonyState>, mut q: Query<(&Colonist, &mut Transform)>) {
+fn separate_colonists(time: Res<Time>, state: Res<ColonyState>, nav: Res<Nav>, mut q: Query<(&Colonist, &mut Transform)>) {
     if state.paused { return; }
     let step = (time.delta_secs() * state.speed * 2.0).min(0.2);
     let mut pairs = q.iter_combinations_mut();
@@ -1319,19 +1345,26 @@ fn separate_colonists(time: Res<Time>, state: Res<ColonyState>, mut q: Query<(&C
         let dir = if dist > 0.01 { gap / dist } else { Vec3::new(ca.walk_phase.cos(), 0.0, ca.walk_phase.sin()) };
         let push = dir * step.min((1.0 - dist) * 0.5);
         for (tr, delta) in [(&mut a, push), (&mut b, -push)] {
+            // Jamais à travers une clôture
+            if nav.climbs(tr.translation.xz(), (tr.translation + delta).xz()) {
+                continue;
+            }
             tr.translation += delta;
             tr.translation.y = height_at(tr.translation.x, tr.translation.z);
         }
     }
 }
 
-fn move_toward(tr: &mut Transform, goal: Vec3, step: f32, phase: &mut f32) {
+/// Avance d'un pas vers `goal`, en passant par les portails s'il y a des clôtures sur la route.
+fn move_toward(tr: &mut Transform, goal: Vec3, step: f32, c: &mut Colonist, nav: &Nav) {
+    let (goal, pace) = nav.next(&mut c.route, tr.translation, goal);
+    let step = step * pace;
     let dir = (goal - tr.translation).with_y(0.0);
     let dist = dir.length();
     if dist > 0.1 {
         let d = dir / dist;
         tr.translation += d * dist.min(step);
-        *phase += step * 3.0;
+        c.walk_phase += step * 3.0;
         tr.translation.y = height_at(tr.translation.x, tr.translation.z);
         let look = tr.translation + d;
         let y = tr.translation.y;

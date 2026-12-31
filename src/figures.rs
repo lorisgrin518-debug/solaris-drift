@@ -303,7 +303,7 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
         "Attaque nid" if c.weapon.is_melee() => Gesture::Swing,
         "Recolte (ordre)" if mining => Gesture::Swing,
         "Recolte (ordre)" | "Cueille" | "Recolte le champ" | "Seme" | "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
-        "Chasse" | "Poste defensif" | "Defend la base" | "Fait le guet" | "Attaque nid" => armed,
+        "Chasse" | "Poste defensif" | "Defend la base" | "Garde la cloture" | "Fait le guet" | "Attaque nid" => armed,
         "Etudie" | "Cuisine" | "Fabrique" | "Active monolithe" | "Devore tout" => Gesture::Handle,
         "Se detend" | "S'isole" => Gesture::Sit,
         "Rejoint le feu" => Gesture::Talk,
@@ -490,7 +490,7 @@ const FALL_SECS: f32 = 2.35;
 
 /// L'arme sort dès que le danger approche, et se range après.
 fn in_arms(c: &Colonist) -> bool {
-    c.fire_cd > 0.0 || matches!(c.status, "Chasse" | "Poste defensif" | "Defend la base" | "Attaque nid" | "Fait le guet" | "Rejoint la tour")
+    c.fire_cd > 0.0 || matches!(c.status, "Chasse" | "Poste defensif" | "Defend la base" | "Garde la cloture" | "Attaque nid" | "Fait le guet" | "Rejoint la tour")
 }
 
 fn show_props(figures: Query<&Figure>, crew: Query<&Colonist>, mut props: Query<(&Prop, &mut Visibility)>) {
