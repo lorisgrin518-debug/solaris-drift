@@ -413,6 +413,64 @@ mod tests {
         assert_eq!(count::<Carcass>(&mut app), 0);
     }
 
+    fn hostile_at(app: &mut App, kind: crate::fauna::HostileKind, x: f32, z: f32) -> Entity {
+        let world = app.world_mut();
+        let foe = crate::fauna::spawn_hostile(&mut world.commands(), kind, bevy::math::Vec3::ZERO);
+        world.flush();
+        world.get_mut::<Transform>(foe).unwrap().translation = crate::state::ground_pos(x, z, 0.0);
+        foe
+    }
+
+    #[test]
+    fn the_crew_drops_its_work_to_defend_the_base() {
+        use crate::fauna::HostileKind;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let weak = world.query::<(Entity, &Colonist)>().iter(world).next().unwrap().0;
+        world.get_mut::<Colonist>(weak).unwrap().health = 30.0;
+        for x in [18.0, 22.0] {
+            hostile_at(&mut app, HostileKind::Burrower, x, 4.0);
+        }
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            run_hours(&mut app, 0.1);
+            let world = app.world_mut();
+            for (e, c) in world.query::<(Entity, &Colonist)>().iter(world) {
+                seen.push((e, c.status));
+            }
+        }
+        assert!(seen.iter().filter(|(_, s)| *s == "Defend la base").map(|(e, _)| e).collect::<std::collections::HashSet<_>>().len() >= 2);
+        assert!(!seen.contains(&(weak, "Defend la base")), "un blesse grave ne combat pas");
+        assert_eq!(count::<HostileCreature>(&mut app), 0, "les creatures sont abattues");
+        assert_eq!(count::<Building>(&mut app), 5);
+        run_hours(&mut app, 0.5);
+        let world = app.world_mut();
+        assert!(world.query::<&Colonist>().iter(world).all(|c| c.status != "Defend la base" && c.is_alive()));
+    }
+
+    #[test]
+    fn monsters_keep_their_distance_then_go_home_when_nobody_is_left() {
+        use crate::fauna::HostileKind;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.away = crate::colonists::Away::Gone;
+        }
+        let (a, b) = (hostile_at(&mut app, HostileKind::Golem, 30.0, 0.0), hostile_at(&mut app, HostileKind::Golem, 30.0, 0.0));
+        run_hours(&mut app, 0.6);
+        let at = |app: &App, e| app.world().get::<Transform>(e).unwrap().translation;
+        assert!(at(&app, a).distance(at(&app, b)) > 2.5);
+        let world = app.world_mut();
+        let all: Vec<Entity> = world.query_filtered::<Entity, With<Building>>().iter(world).collect();
+        for e in all {
+            world.entity_mut(e).despawn_recursive();
+        }
+        run_hours(&mut app, 24.0);
+        assert_eq!(count::<HostileCreature>(&mut app), 0, "elles sont rentrees au nid");
+    }
+
     /// Trois champs et une cuisine doivent nourrir l'équipage sans aucune autre aide.
     #[test]
     fn fields_and_a_kitchen_feed_the_crew() {

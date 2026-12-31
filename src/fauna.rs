@@ -20,7 +20,7 @@ impl Plugin for FaunaPlugin {
             .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
-                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful, renew_herds, age_carcasses)
+                (update_resonance_and_raids, (update_hostiles, separate_hostiles).chain(), update_turrets, update_peaceful, renew_herds, age_carcasses)
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -274,13 +274,18 @@ fn update_resonance_and_raids(
     }
 }
 
+/// Un colon plus près que cela attire les créatures sur lui.
+const PROVOKED_WITHIN: f32 = 12.0;
+
 fn update_hostiles(
+    mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<ColonyState>,
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut spits: EventWriter<AcidSpit>,
-    mut hostiles: Query<(&mut HostileCreature, &mut Transform)>,
+    mut hostiles: Query<(Entity, &mut HostileCreature, &mut Transform)>,
+    nests: Query<(&AlienNest, &Transform), Without<HostileCreature>>,
     buildings: Query<(Entity, &Building, &Transform), Without<HostileCreature>>,
     mut colonists: Query<(&mut Colonist, &Transform), (Without<HostileCreature>, Without<Building>)>,
 ) {
@@ -288,14 +293,15 @@ fn update_hostiles(
     if dt <= 0.0 { return; }
     let mut rng = rand::thread_rng();
 
-    for (mut h, mut tr) in &mut hostiles {
+    for (ent, mut h, mut tr) in &mut hostiles {
         h.attack_cd = (h.attack_cd - dt).max(0.0);
 
-        // Si un colon est tout proche (< 4.2m), la créature peut l'attaquer
+        // Si un colon est à portée, la créature peut l'attaquer
+        let strike = if h.kind == HostileKind::Spitter { 9.0 } else { 4.2 };
         if h.attack_cd <= 0.0 {
             if let Some((mut col, ctr)) = colonists
                 .iter_mut()
-                .find(|(c, ctr)| c.is_present() && ctr.translation.distance(tr.translation) < 4.2)
+                .find(|(c, ctr)| c.is_present() && ctr.translation.distance(tr.translation) < strike)
             {
                 let dmg = h.dmg * col.armor.dmg_mult() * col.mods().damage_taken;
                 col.health = (col.health - dmg).max(0.0);
@@ -317,23 +323,53 @@ fn update_hostiles(
             }
         }
 
+        // Elle se retourne contre les défenseurs proches avant de s'en prendre aux bâtiments
+        let rival = colonists
+            .iter()
+            .filter(|(c, _)| c.is_present())
+            .map(|(_, t)| t.translation)
+            .filter(|p| p.distance(tr.translation) < PROVOKED_WITHIN)
+            .min_by(|a, b| a.distance(tr.translation).total_cmp(&b.distance(tr.translation)));
+        if let Some(goal) = rival {
+            face(&mut tr, goal, dt);
+            if goal.distance(tr.translation) > strike * 0.75 {
+                advance(&mut tr, &h, goal, dt);
+            }
+            continue;
+        }
+
         let target = buildings
             .iter()
             .filter(|(_, b, _)| b.status != BuildStatus::Ruined)
             .min_by(|(_, _, a), (_, _, b)| {
                 a.translation.distance(tr.translation).total_cmp(&b.translation.distance(tr.translation))
             });
-        let Some((b_ent, _, b_tr)) = target else { continue };
+        let Some((b_ent, _, b_tr)) = target else {
+            // Plus rien à détruire : elle chasse les colons, ou rentre au nid s'il n'y a plus personne
+            let nearest = |spots: &mut dyn Iterator<Item = Vec3>| {
+                spots.min_by(|a, b| a.distance(tr.translation).total_cmp(&b.distance(tr.translation)))
+            };
+            let prey = nearest(&mut colonists.iter().filter(|(c, _)| c.is_present()).map(|(_, t)| t.translation));
+            let home = nearest(&mut nests.iter().filter(|(n, _)| n.alive).map(|(_, t)| t.translation));
+            let Some(goal) = prey.or(home) else { continue };
+            let dist = (goal - tr.translation).with_y(0.0).length();
+            face(&mut tr, goal, dt);
+            if dist > 3.0 {
+                advance(&mut tr, &h, goal, dt);
+            } else if prey.is_none() {
+                commands.entity(ent).despawn_recursive();
+            }
+            continue;
+        };
         let diff = (b_tr.translation - tr.translation).with_y(0.0);
         let dist = diff.length();
         if h.attack_cd <= 0.0 || dist > 4.2 {
             face(&mut tr, b_tr.translation, dt);
         }
-        let reach = if h.kind == HostileKind::Spitter { 10.5 } else { 2.3 };
-        if dist > reach {
-            let d = diff / dist;
-            tr.translation += d * (h.speed * dt * 0.5).min(dist);
-            tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover(h.kind);
+        let reach = if h.kind == HostileKind::Spitter { 10.5 } else { 1.6 + girth(h.kind) };
+        // Repoussée par ses voisines, elle finit son geste avant de revenir
+        if dist > reach && (h.attack_cd <= 0.0 || dist > reach + 1.5) {
+            advance(&mut tr, &h, b_tr.translation, dt);
         } else if h.attack_cd <= 0.0 {
             dmg_ev.send(DamageBuildingEvent { target: b_ent, amount: h.dmg, from: tr.translation });
             let hit = b_tr.translation + Vec3::Y;
@@ -343,6 +379,43 @@ fn update_hostiles(
                 vfx_ev.send(SpawnVfxEvent::Spark { pos: hit, color: Color::srgb(1.0, 0.65, 0.2) });
             }
             h.attack_cd = 1.25;
+        }
+    }
+}
+
+fn advance(tr: &mut Transform, h: &HostileCreature, goal: Vec3, dt: f32) {
+    let way = (goal - tr.translation).with_y(0.0);
+    tr.translation += way.normalize_or_zero() * (h.speed * dt * 0.5).min(way.length());
+    tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover(h.kind);
+}
+
+/// Place occupée au sol, du centre au bord.
+fn girth(kind: HostileKind) -> f32 {
+    match kind {
+        HostileKind::Skitter | HostileKind::Spitter => 0.7,
+        HostileKind::Burrower | HostileKind::Wasp => 1.0,
+        HostileKind::Brute => 1.3,
+        HostileKind::Golem => 1.5,
+    }
+}
+
+/// Les créatures s'écartent les unes des autres ; la guêpe passe au-dessus de celles au sol.
+fn separate_hostiles(time: Res<Time>, state: Res<ColonyState>, mut q: Query<(Entity, &HostileCreature, &mut Transform)>) {
+    if state.paused { return; }
+    let step = (time.delta_secs() * state.speed * 2.5).min(0.25);
+    let mut pairs = q.iter_combinations_mut();
+    while let Some([(ea, ha, mut a), (_, hb, mut b)]) = pairs.fetch_next() {
+        if (ha.kind == HostileKind::Wasp) != (hb.kind == HostileKind::Wasp) { continue; }
+        let room = girth(ha.kind) + girth(hb.kind);
+        let gap = (a.translation - b.translation).with_y(0.0);
+        let dist = gap.length();
+        if dist >= room { continue; }
+        // Superposition parfaite : direction arbitraire mais propre à chaque créature
+        let dir = if dist > 0.01 { gap / dist } else { Quat::from_rotation_y(ea.index() as f32) * Vec3::X };
+        let push = dir * step.min((room - dist) * 0.5);
+        for (tr, kind, delta) in [(&mut a, ha.kind, push), (&mut b, hb.kind, -push)] {
+            tr.translation += delta;
+            tr.translation.y = height_at(tr.translation.x, tr.translation.z) + hover(kind);
         }
     }
 }

@@ -270,6 +270,11 @@ impl Colonist {
         useful
     }
 
+    /// Capable de défendre la base : ni gravement atteint, ni inapte au combat.
+    fn fit_to_fight(&self) -> bool {
+        self.health >= 40.0 && self.skills.can(Skill::Combat)
+    }
+
     pub fn attack_range(&self) -> f32 {
         self.weapon.range() * self.mods().range
     }
@@ -498,6 +503,12 @@ fn update_selection_rings(
     }
 }
 
+/// Distance d'un bâtiment à laquelle une créature met la base en danger.
+const BASE_WATCH: f32 = 24.0;
+/// Distance à laquelle un colon isolé réagit pour lui-même.
+const SELF_WATCH: f32 = 15.0;
+const FLEE_WITHIN: f32 = 12.0;
+
 fn update_colonists(
     mut commands: Commands,
     time: Res<Time>,
@@ -513,6 +524,7 @@ fn update_colonists(
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut fields: Query<&mut Field>,
     mut animals: Query<(Entity, &mut PeacefulAnimal, &Transform), Without<Colonist>>,
+    hostiles: Query<&Transform, (With<HostileCreature>, Without<Colonist>)>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
@@ -538,6 +550,16 @@ fn update_colonists(
         .map(|(e, _, t)| (e, t.translation))
         .collect();
     let night = state.is_night();
+    // Créatures assez proches d'un bâtiment debout pour que tout l'équipage réagisse
+    let foes: Vec<(Vec3, bool)> = hostiles
+        .iter()
+        .map(|h| {
+            let at_the_gates = buildings
+                .iter()
+                .any(|(_, b, t)| b.status != BuildStatus::Ruined && t.translation.distance(h.translation) < BASE_WATCH);
+            (h.translation, at_the_gates)
+        })
+        .collect();
     let mut deaths = 0;
 
     // L'infirmerie soigne déjà gratuitement : les kits sont gardés tant qu'elle fonctionne
@@ -696,9 +718,17 @@ fn update_colonists(
             continue;
         }
 
+        // Danger : créature la plus proche parmi celles qui menacent la base ou ce colon
+        let here = tr.translation;
+        let foe = foes
+            .iter()
+            .filter(|(p, at_the_gates)| available && (*at_the_gates || p.distance(here) < SELF_WATCH))
+            .map(|(p, _)| *p)
+            .min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+
         // Repas : à table si possible, sur place si la faim presse
         if c.food < 30.0 && has_food(&state) {
-            let table = nearest_of(&tables, tr.translation).filter(|_| available && c.food > 12.0);
+            let table = nearest_of(&tables, tr.translation).filter(|_| available && foe.is_none() && c.food > 12.0);
             match table {
                 Some(_) if c.resting => {}
                 Some(goal) if goal.distance(tr.translation) > 2.6 => {
@@ -709,6 +739,28 @@ fn update_colonists(
                 }
                 Some(_) => c.eat(&mut state, Cause::AtTable),
                 None => c.eat(&mut state, Cause::OnTheGo),
+            }
+        }
+
+        if let Some(foe) = foe {
+            let gap = foe.distance(here);
+            if c.fit_to_fight() {
+                c.status = "Defend la base";
+                c.set_job(None);
+                c.resting = false;
+                // `colonist_combat` tire dès que la créature est à portée
+                if gap > c.attack_range() * 0.8 {
+                    move_toward(&mut tr, foe, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                }
+                continue;
+            }
+            if gap < FLEE_WITHIN {
+                c.status = "Fuit";
+                c.set_job(None);
+                c.resting = false;
+                let away = (here - foe).with_y(0.0).try_normalize().unwrap_or(Vec3::X);
+                move_toward(&mut tr, here + away * 6.0, 3.8 * spd_mult * dt, &mut c.walk_phase);
+                continue;
             }
         }
 
