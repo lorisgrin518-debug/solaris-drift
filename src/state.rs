@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::food::Pantry;
 use crate::research::{Research, Species};
 
 pub use crate::map::{ground_pos, height_at};
@@ -42,6 +43,7 @@ pub enum BuildingType {
     Medbay,
     Workshop,
     Lab,
+    Field,
 }
 
 /// Onglets du menu de construction.
@@ -72,7 +74,7 @@ impl BuildCategory {
         match self {
             Self::Camp => &[Shelter, Campfire, Depot],
             Self::Energy => &[Solar, Battery],
-            Self::Supplies => &[Condenser, Farm, Kitchen],
+            Self::Supplies => &[Condenser, Field, Farm, Kitchen],
             Self::Production => &[Workshop, Lab, Medbay, Collector],
             Self::Defense => &[Wall, Turret, Absorber],
         }
@@ -98,6 +100,7 @@ impl BuildingType {
             Self::Medbay => "Infirmerie",
             Self::Workshop => "Atelier",
             Self::Lab => "Bureau de recherche",
+            Self::Field => "Champ",
         }
     }
 
@@ -114,11 +117,12 @@ impl BuildingType {
             Self::Wall => "Bloque la faune hostile",
             Self::Turret => "Defense auto contre la faune (6W)",
             Self::Absorber => "Reduit la Resonance du desert (5W)",
-            Self::Farm => "Produit 1 ration par heure",
-            Self::Kitchen => "Permet de cuisiner des repas (3W)",
+            Self::Farm => "Produit 1 ration toutes les 2 heures, sans travail",
+            Self::Kitchen => "Un colon y cuisine les plats demandes dans Fabriquer (3W)",
             Self::Medbay => "Soigne les colons blesses (4W)",
             Self::Workshop => "Permet de fabriquer kits, armes, armures (5W)",
             Self::Lab => "Un colon y etudie especes et projets (bouton Recherche)",
+            Self::Field => "Un colon y seme et recolte la plante choisie",
         }
     }
 
@@ -141,6 +145,7 @@ impl BuildingType {
             Self::Medbay => (16.0, 0.0, 4.0, 0.0),
             Self::Workshop => (18.0, 0.0, 6.0, 0.0),
             Self::Lab => (14.0, 6.0, 0.0, 0.0),
+            Self::Field => (6.0, 4.0, 0.0, 0.0),
         }
     }
 
@@ -156,7 +161,7 @@ impl BuildingType {
             Self::Kitchen | Self::Lab => 85.0,
             Self::Condenser => 80.0,
             Self::Solar => 75.0,
-            Self::Absorber | Self::Farm => 70.0,
+            Self::Absorber | Self::Farm | Self::Field => 70.0,
             Self::Pylon => 65.0,
             Self::Campfire => 60.0,
         }
@@ -182,7 +187,7 @@ impl BuildingType {
 
     pub fn radius(self) -> f32 {
         match self {
-            Self::Shelter | Self::Depot | Self::Farm => 2.0,
+            Self::Shelter | Self::Depot | Self::Farm | Self::Field => 2.0,
             Self::Wall | Self::Workshop | Self::Medbay | Self::Lab => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
@@ -220,7 +225,8 @@ pub struct ColonyState {
     pub crystal: f32,
     pub water: f32,
     pub food: f32,
-    pub meals: u32,
+    pub meat: f32,
+    pub pantry: Pantry,
     pub meds: u32,
     pub science: f32,
     pub power_gen: f32,
@@ -239,6 +245,8 @@ pub struct ColonyState {
     pub harvested_count: u32,
     pub research: Research,
     pub kills: HashMap<Species, u32>,
+    /// Heures écoulées depuis que les troupeaux sont incomplets.
+    pub herd_timer: f32,
     pub logs: Vec<String>,
 }
 
@@ -259,7 +267,8 @@ impl Default for ColonyState {
             crystal: 15.0,
             water: 35.0,
             food: 35.0,
-            meals: 4,
+            meat: 0.0,
+            pantry: Pantry::default(),
             meds: 2,
             science: 0.0,
             power_gen: 18.0,
@@ -275,6 +284,7 @@ impl Default for ColonyState {
             harvested_count: 0,
             research: Research::default(),
             kills: HashMap::new(),
+            herd_timer: 0.0,
             logs: vec![
                 "Atterrissage force sur Khepri-IV !".into(),
                 "Selectionnez un colon (portrait ou en 3D), puis clic droit pour donner un ordre.".into(),

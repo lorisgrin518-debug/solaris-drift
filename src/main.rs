@@ -4,6 +4,8 @@ mod camera;
 mod colonists;
 mod crew_panel;
 mod fauna;
+mod food;
+mod food_ui;
 mod hud;
 mod icons;
 mod map;
@@ -33,6 +35,8 @@ use fauna::FaunaPlugin;
 use hud::HudPlugin;
 use map::MapCode;
 use outcome::OutcomePlugin;
+use food::FoodPlugin;
+use food_ui::FoodUiPlugin;
 use research_panel::ResearchPanelPlugin;
 use schedule::SchedulePlugin;
 use session::SessionPlugin;
@@ -79,7 +83,7 @@ fn main() {
             CameraPlugin,
             UiPlugin,
             HudPlugin,
-            (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin),
+            (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin),
             UiExtrasPlugin,
         ))
         .run();

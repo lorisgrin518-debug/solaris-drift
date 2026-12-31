@@ -20,7 +20,7 @@ impl Plugin for FaunaPlugin {
             .add_systems(OnExit(AppScreen::MainMenu), spawn_peaceful_herds.in_set(NewGameSet::Spawn))
             .add_systems(
                 Update,
-                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful)
+                (update_resonance_and_raids, update_hostiles, update_turrets, update_peaceful, renew_herds)
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -62,8 +62,56 @@ pub struct HostileCreature {
 pub struct PeacefulAnimal {
     pub species: Species,
     pub tamed: bool,
-    pub wander: Vec3,
-    pub speed: f32,
+    pub hunted: bool,
+    pub hp: f32,
+    wander: Vec3,
+    speed: f32,
+    /// Secondes de fuite restantes après un tir.
+    scared: f32,
+}
+
+/// Nombre d'animaux, sauvages ou apprivoisés, que le désert maintient autour du camp.
+const HERD_SIZE: usize = 4;
+/// Heures avant qu'un nouvel animal ne remplace un disparu.
+const HERD_RETURN_HOURS: f32 = 30.0;
+/// Les animaux ne sortent pas de cette zone.
+const HERD_RANGE: f32 = 80.0;
+
+impl PeacefulAnimal {
+    pub fn new(species: Species, pos: Vec3) -> Self {
+        let (hp, speed) = match species {
+            Species::Fennec => (40.0, 4.8),
+            Species::Carapace => (75.0, 1.3),
+            _ => (95.0, 2.4),
+        };
+        Self { species, tamed: false, hunted: false, hp, wander: pos, speed, scared: 0.0 }
+    }
+
+    pub fn meat(&self) -> f32 {
+        match self.species {
+            Species::Fennec => 6.0,
+            Species::Carapace => 10.0,
+            _ => 16.0,
+        }
+    }
+
+    /// Marque ou démarque l'animal pour la chasse. Renvoie le message à afficher.
+    pub fn toggle_hunt(&mut self) -> &'static str {
+        if self.tamed {
+            return "Cet animal est apprivoise : on ne le chasse pas.";
+        }
+        self.hunted = !self.hunted;
+        if self.hunted { "Animal marque pour la chasse." } else { "Chasse annulee." }
+    }
+
+    /// Touché, l'animal s'enfuit à l'opposé du tireur.
+    pub fn hit(&mut self, damage: f32, pos: Vec3, from: Vec3) {
+        self.hp -= damage;
+        self.scared = 3.0;
+        let away = pos + (pos - from).with_y(0.0).normalize_or_zero() * 16.0;
+        let clamp = |v: f32| v.clamp(-HERD_RANGE, HERD_RANGE);
+        self.wander = ground_pos(clamp(away.x), clamp(away.z), 0.0);
+    }
 }
 
 fn spawn_peaceful_herds(
@@ -73,45 +121,74 @@ fn spawn_peaceful_herds(
     shared: Res<SharedMaterials>,
     layout: Res<MapLayout>,
 ) {
-    let camel_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.83, 0.64, 0.42), ..default() });
-    let fennec_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.91, 0.59, 0.25), ..default() });
-    let tort_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.31, 0.53, 0.47), ..default() });
-
-    let herds = [
-        (Species::Dromacristal, camel_mat.clone(), 2.4, 0.9),
-        (Species::Dromacristal, camel_mat, 2.4, 0.9),
-        (Species::Fennec, fennec_mat, 4.8, 0.5),
-        (Species::Carapace, tort_mat, 1.3, 0.8),
-    ];
-
-    for ((species, mat, speed, scale), p) in herds.into_iter().zip(layout.herds) {
-        let pos = ground_pos(p.x, p.y, 0.0);
-        commands
-            .spawn((
-                PeacefulAnimal { species, tamed: false, wander: pos, speed },
-                Transform::from_translation(pos),
-                Visibility::default(),
-            ))
-            .with_children(|ch| {
-                ch.spawn((
-                    Mesh3d(meshes.add(Cuboid::new(scale, scale * 0.7, scale * 1.5))),
-                    MeshMaterial3d(mat.clone()),
-                    Transform::from_xyz(0.0, scale * 0.75, 0.0),
-                ));
-                for (lx, lz) in [(-0.35, 0.45), (0.35, 0.45), (-0.35, -0.45), (0.35, -0.45)] {
-                    ch.spawn((
-                        Mesh3d(meshes.add(Cylinder::new(scale * 0.1, scale * 0.65))),
-                        MeshMaterial3d(mat.clone()),
-                        Transform::from_xyz(lx * scale, scale * 0.32, lz * scale),
-                    ));
-                }
-                ch.spawn((
-                    Mesh3d(meshes.add(Sphere::new(scale * 0.32))),
-                    MeshMaterial3d(shared.crystal.clone()),
-                    Transform::from_xyz(0.0, scale * 1.2, 0.0),
-                ));
-            });
+    let herds = [Species::Dromacristal, Species::Dromacristal, Species::Fennec, Species::Carapace];
+    for (species, p) in herds.into_iter().zip(layout.herds) {
+        spawn_animal(&mut commands, &mut meshes, &mut materials, &shared, species, p);
     }
+}
+
+fn spawn_animal(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    shared: &SharedMaterials,
+    species: Species,
+    at: Vec2,
+) {
+    let (color, scale) = match species {
+        Species::Fennec => (Color::srgb(0.91, 0.59, 0.25), 0.5),
+        Species::Carapace => (Color::srgb(0.31, 0.53, 0.47), 0.8),
+        _ => (Color::srgb(0.83, 0.64, 0.42), 0.9),
+    };
+    let mat = materials.add(StandardMaterial { base_color: color, ..default() });
+    let pos = ground_pos(at.x, at.y, 0.0);
+    commands
+        .spawn((PeacefulAnimal::new(species, pos), Transform::from_translation(pos), Visibility::default()))
+        .with_children(|ch| {
+            ch.spawn((
+                Mesh3d(meshes.add(Cuboid::new(scale, scale * 0.7, scale * 1.5))),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(0.0, scale * 0.75, 0.0),
+            ));
+            for (lx, lz) in [(-0.35, 0.45), (0.35, 0.45), (-0.35, -0.45), (0.35, -0.45)] {
+                ch.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(scale * 0.1, scale * 0.65))),
+                    MeshMaterial3d(mat.clone()),
+                    Transform::from_xyz(lx * scale, scale * 0.32, lz * scale),
+                ));
+            }
+            ch.spawn((
+                Mesh3d(meshes.add(Sphere::new(scale * 0.32))),
+                MeshMaterial3d(shared.crystal.clone()),
+                Transform::from_xyz(0.0, scale * 1.2, 0.0),
+            ));
+        });
+}
+
+/// Un animal chassé finit par être remplacé : le gibier ne s'épuise pas définitivement.
+fn renew_herds(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut state: ResMut<ColonyState>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    shared: Res<SharedMaterials>,
+    animals: Query<(), With<PeacefulAnimal>>,
+) {
+    if state.paused || animals.iter().count() >= HERD_SIZE {
+        return;
+    }
+    state.herd_timer += time.delta_secs() * state.speed / 10.0;
+    if state.herd_timer < HERD_RETURN_HOURS {
+        return;
+    }
+    state.herd_timer = 0.0;
+    let mut rng = rand::thread_rng();
+    let species = [Species::Dromacristal, Species::Fennec, Species::Carapace][rng.gen_range(0..3)];
+    let at = Vec2::from_angle(rng.gen_range(0.0..std::f32::consts::TAU)) * 65.0;
+    spawn_animal(&mut commands, &mut meshes, &mut materials, &shared, species, at);
+    let name = state.research.name_of(species);
+    state.log(format!("Un nouvel animal approche : {name}."));
 }
 
 fn spawn_hostile(
@@ -363,16 +440,18 @@ fn update_peaceful(
                 (rng.gen_range(-14.0..14.0), rng.gen_range(-14.0..14.0))
             } else {
                 (
-                    (tr.translation.x + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0),
-                    (tr.translation.z + rng.gen_range(-24.0..24.0)).clamp(-80.0, 80.0),
+                    (tr.translation.x + rng.gen_range(-24.0..24.0)).clamp(-HERD_RANGE, HERD_RANGE),
+                    (tr.translation.z + rng.gen_range(-24.0..24.0)).clamp(-HERD_RANGE, HERD_RANGE),
                 )
             };
             a.wander = ground_pos(nx, nz, 0.0);
         }
+        a.scared = (a.scared - dt).max(0.0);
+        let pace = if a.scared > 0.0 { 0.7 } else { 0.4 };
         let dir = (a.wander - tr.translation).with_y(0.0);
         let d = dir.length();
         if d > 0.2 {
-            tr.translation += (dir / d) * (a.speed * 0.4 * dt).min(d);
+            tr.translation += (dir / d) * (a.speed * pace * dt).min(d);
             tr.translation.y = height_at(tr.translation.x, tr.translation.z);
             let look = tr.translation + dir / d;
             let y = tr.translation.y;

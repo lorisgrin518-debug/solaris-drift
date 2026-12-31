@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use rand::Rng;
 
+use crate::food::Field;
 use crate::props::{crystal_mesh, tuft_mesh};
 use crate::session::NewGameSet;
 use crate::state::{
@@ -134,6 +135,10 @@ pub fn spawn_building(
             Visibility::default(),
         ))
         .id();
+
+    if kind == BuildingType::Field {
+        commands.entity(entity).insert(Field::default());
+    }
 
     let mut add_part = |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, pos: Vec3, rot: Quat, core: bool| {
         let dir = Vec3::new(pos.x, 0.0, pos.z).normalize_or_zero();
@@ -281,6 +286,22 @@ pub fn spawn_building(
                     (if k < 17 { -2.4 } else { 2.4 }, -1.35 + ((k - 12) % 5) as f32 * 0.68)
                 };
                 add_part(meshes.add(Cuboid::new(0.16, 0.1, 0.16)), s.fabric.clone(), v(x, 0.06, z), id, false);
+            }
+        }
+        BuildingType::Field => {
+            // Trois buttes de terre entre des planches, avec piquets et rigole ; les plants viennent de `food.rs`
+            add_part(meshes.add(Cuboid::new(4.4, 0.9, 3.7)), s.soil.clone(), v(0.0, -0.15, 0.0), id, true);
+            for z in [-1.15, 0.0, 1.15] {
+                add_part(meshes.add(Cuboid::new(4.0, 0.16, 0.7)), s.soil.clone(), v(0.0, 0.36, z), id, false);
+            }
+            for z in [-1.88, 1.88] {
+                add_part(meshes.add(Cuboid::new(4.6, 0.9, 0.1)), s.wood.clone(), v(0.0, -0.05, z), id, false);
+            }
+            for x in [-2.25, 2.25] {
+                add_part(meshes.add(Cuboid::new(0.1, 0.9, 3.7)), s.wood.clone(), v(x, -0.05, 0.0), id, false);
+                for z in [-1.88, 1.88] {
+                    add_part(meshes.add(Cylinder::new(0.07, 0.9)), s.wood.clone(), v(x, 0.45, z), id, false);
+                }
             }
         }
         BuildingType::Kitchen => {
@@ -507,7 +528,7 @@ fn update_buildings(
             if b.kind == BuildingType::Condenser {
                 state.water += hours * 1.8 * e * state.research.condenser();
             } else if b.kind == BuildingType::Farm {
-                state.food += hours * 1.0 * e * state.research.farm();
+                state.food += hours * 0.5 * e * state.research.farm();
             } else if b.kind == BuildingType::Collector {
                 state.science += hours * 1.4 * e;
                 state.crystal += hours * 0.35 * e;
@@ -535,10 +556,10 @@ fn capped(value: f32, previous: f32, cap: f32) -> f32 {
     value.min(previous.max(cap))
 }
 
-fn enforce_storage(mut state: ResMut<ColonyState>, mut previous: Local<[f32; 5]>, mut warned: Local<[bool; 5]>) {
-    const NAMES: [&str; 5] = ["Ferraille", "Roche", "Cristal", "Eau", "Rations"];
+fn enforce_storage(mut state: ResMut<ColonyState>, mut previous: Local<[f32; 6]>, mut warned: Local<[bool; 6]>) {
+    const NAMES: [&str; 6] = ["Ferraille", "Roche", "Cristal", "Eau", "Rations", "Viande"];
     let cap = state.storage_cap;
-    let mut values = [state.scrap, state.stone, state.crystal, state.water, state.food];
+    let mut values = [state.scrap, state.stone, state.crystal, state.water, state.food, state.meat];
     for i in 0..values.len() {
         let kept = capped(values[i], previous[i], cap);
         if kept < values[i] && !warned[i] {
@@ -549,7 +570,7 @@ fn enforce_storage(mut state: ResMut<ColonyState>, mut previous: Local<[f32; 5]>
         }
         values[i] = kept;
     }
-    [state.scrap, state.stone, state.crystal, state.water, state.food] = values;
+    [state.scrap, state.stone, state.crystal, state.water, state.food, state.meat] = values;
     *previous = values;
 }
 

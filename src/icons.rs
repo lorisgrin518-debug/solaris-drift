@@ -84,6 +84,7 @@ pub enum Icon {
     Crystal,
     Water,
     Food,
+    Meat,
     Meal,
     Medkit,
     Science,
@@ -139,6 +140,14 @@ fn icon_shapes(icon: Icon) -> Vec<(Shape, Rgb)> {
             (Circle((0.64, 0.60), 0.24), (150, 200, 92)),
             (Line((0.50, 0.44), (0.58, 0.12), 0.07), (112, 84, 48)),
             (Circle((0.58, 0.52), 0.06), (214, 240, 160)),
+        ],
+        Icon::Meat => vec![
+            (Line((0.52, 0.52), (0.84, 0.18), 0.11), (240, 232, 216)),
+            (Circle((0.80, 0.13), 0.08), (240, 232, 216)),
+            (Circle((0.89, 0.22), 0.08), (240, 232, 216)),
+            (Circle((0.38, 0.62), 0.29), (184, 78, 58)),
+            (Circle((0.54, 0.47), 0.16), (184, 78, 58)),
+            (Circle((0.30, 0.55), 0.09), (226, 134, 104)),
         ],
         Icon::Meal => vec![
             (Poly(vec![(0.10, 0.50), (0.90, 0.50), (0.72, 0.84), (0.28, 0.84)]), (214, 150, 86)),
@@ -264,7 +273,7 @@ impl FromWorld for Icons {
         use Icon::*;
         let mut images = world.resource_mut::<Assets<Image>>();
         let all = [
-            Scrap, Stone, Crystal, Water, Food, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew,
+            Scrap, Stone, Crystal, Water, Food, Meat, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew,
         ];
         Self {
             icons: all.into_iter().map(|i| (i, images.add(rasterize(64, &icon_shapes(i))))).collect(),

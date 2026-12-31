@@ -8,10 +8,11 @@ pub enum Skill {
     Medicine,
     Combat,
     Science,
+    Cooking,
 }
 
 impl Skill {
-    pub const ALL: [Self; 6] = [Self::Construction, Self::Mining, Self::Botany, Self::Medicine, Self::Combat, Self::Science];
+    pub const ALL: [Self; 7] = [Self::Construction, Self::Mining, Self::Botany, Self::Medicine, Self::Combat, Self::Science, Self::Cooking];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -21,6 +22,7 @@ impl Skill {
             Self::Medicine => "Medecine",
             Self::Combat => "Combat",
             Self::Science => "Science",
+            Self::Cooking => "Cuisine",
         }
     }
 }
@@ -64,15 +66,15 @@ impl Interest {
 
 #[derive(Clone, Debug)]
 pub struct Skills {
-    levels: [u8; 6],
-    xp: [f32; 6],
-    interests: [Interest; 6],
+    levels: [u8; 7],
+    xp: [f32; 7],
+    interests: [Interest; 7],
 }
 
 impl Skills {
     /// Niveaux et goûts dans l'ordre de `Skill::ALL`.
-    pub fn new(levels: [u8; 6], interests: [Interest; 6]) -> Self {
-        Self { levels, xp: [0.0; 6], interests }
+    pub fn new(levels: [u8; 7], interests: [Interest; 7]) -> Self {
+        Self { levels, xp: [0.0; 7], interests }
     }
 
     pub fn interest(&self, skill: Skill) -> Interest {
@@ -120,20 +122,24 @@ pub enum Job {
     Heal,
     Build,
     Repair,
+    Cook,
+    Hunt,
     Gather,
     Mine,
     Study,
 }
 
 impl Job {
-    pub const ALL: [Self; 6] = [Self::Heal, Self::Build, Self::Repair, Self::Gather, Self::Mine, Self::Study];
+    pub const ALL: [Self; 8] = [Self::Heal, Self::Build, Self::Repair, Self::Cook, Self::Hunt, Self::Gather, Self::Mine, Self::Study];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Heal => "Soigner",
             Self::Build => "Construire",
             Self::Repair => "Reparer",
-            Self::Gather => "Cueillir",
+            Self::Cook => "Cuisiner",
+            Self::Hunt => "Chasser",
+            Self::Gather => "Cultiver",
             Self::Mine => "Extraire",
             Self::Study => "Etudier",
         }
@@ -143,6 +149,8 @@ impl Job {
         match self {
             Self::Heal => Skill::Medicine,
             Self::Build | Self::Repair => Skill::Construction,
+            Self::Cook => Skill::Cooking,
+            Self::Hunt => Skill::Combat,
             Self::Gather => Skill::Botany,
             Self::Mine => Skill::Mining,
             Self::Study => Skill::Science,
@@ -180,7 +188,7 @@ impl Priority {
 
 /// Priorités dans l'ordre de `Job::ALL`.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Priorities(pub [Priority; 6]);
+pub struct Priorities(pub [Priority; 8]);
 
 impl Priorities {
     pub fn get(&self, job: Job) -> Priority {
@@ -229,7 +237,7 @@ pub struct TraitMods {
     /// Ferraille obtenue sur chaque épave.
     pub scrap: f32,
     /// Vitesse de travail par compétence, dans l'ordre de `Skill::ALL`.
-    pub work: [f32; 6],
+    pub work: [f32; 7],
 }
 
 const NEUTRAL: TraitMods = TraitMods {
@@ -241,7 +249,7 @@ const NEUTRAL: TraitMods = TraitMods {
     damage: 1.0,
     damage_taken: 1.0,
     scrap: 1.0,
-    work: [1.0; 6],
+    work: [1.0; 7],
 };
 
 impl Trait {
@@ -266,7 +274,7 @@ impl Trait {
         match self {
             Self::MasterBuilder => "construit et repare 2x plus vite",
             Self::Scavenger => "2x plus de ferraille",
-            Self::GreenThumb => "cueille 2x plus vite",
+            Self::GreenThumb => "cueille et cultive 2x plus vite",
             Self::Surgeon => "soigne 2x plus vite",
             Self::Tireless => "fatigue -35%",
             Self::BigEater => "faim +40%",
@@ -281,10 +289,10 @@ impl Trait {
 
     fn mods(self) -> TraitMods {
         match self {
-            Self::MasterBuilder => TraitMods { work: [2.0, 1.0, 1.0, 1.0, 1.0, 1.0], ..NEUTRAL },
+            Self::MasterBuilder => TraitMods { work: [2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], ..NEUTRAL },
             Self::Scavenger => TraitMods { scrap: 2.0, ..NEUTRAL },
-            Self::GreenThumb => TraitMods { work: [1.0, 1.0, 2.0, 1.0, 1.0, 1.0], ..NEUTRAL },
-            Self::Surgeon => TraitMods { work: [1.0, 1.0, 1.0, 2.0, 1.0, 1.0], ..NEUTRAL },
+            Self::GreenThumb => TraitMods { work: [1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0], ..NEUTRAL },
+            Self::Surgeon => TraitMods { work: [1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0], ..NEUTRAL },
             Self::Tireless => TraitMods { fatigue: 0.65, ..NEUTRAL },
             Self::BigEater => TraitMods { hunger: 1.4, ..NEUTRAL },
             Self::SharpEye => TraitMods { range: 1.25, ..NEUTRAL },
@@ -328,7 +336,7 @@ mod tests {
 
     #[test]
     fn practice_raises_the_level_up_to_the_maximum() {
-        let mut s = Skills::new([0, 9, 0, 0, 0, 0], [Interest::Neutral; 6]);
+        let mut s = Skills::new([0, 9, 0, 0, 0, 0, 0], [Interest::Neutral; 7]);
         let before = s.factor(Skill::Construction);
         assert_eq!(s.gain(Skill::Construction, 19.0), None);
         assert_eq!(s.gain(Skill::Construction, 1.0), Some(1));
@@ -342,7 +350,7 @@ mod tests {
     #[test]
     fn interest_changes_learning_speed_and_the_level_cap() {
         use Interest::*;
-        let mut s = Skills::new([0, 0, 5, 0, 0, 0], [Likes, Neutral, Dislikes, Incapable, Neutral, Neutral]);
+        let mut s = Skills::new([0, 0, 5, 0, 0, 0, 0], [Likes, Neutral, Dislikes, Incapable, Neutral, Neutral, Neutral]);
         assert_eq!(s.gain(Skill::Construction, 14.0), Some(1), "progresse 1,5x plus vite");
         assert_eq!(s.gain(Skill::Mining, 14.0), None);
         assert_eq!(s.gain(Skill::Botany, 240.0), Some(DISLIKED_MAX_LEVEL));
@@ -353,8 +361,8 @@ mod tests {
 
     #[test]
     fn highest_available_priority_wins_and_never_is_respected() {
-        // Soigner, Construire, Reparer, Cueillir, Extraire, Etudier
-        let p = Priorities([Never, Low, Normal, High, High, Low]);
+        // Soigner, Construire, Reparer, Cuisiner, Chasser, Cultiver, Extraire, Etudier
+        let p = Priorities([Never, Low, Normal, Low, Low, High, High, Low]);
         assert_eq!(p.pick(|_| true), Some(Job::Gather), "a egalite, l'ordre des taches decide");
         assert_eq!(p.pick(|j| j != Job::Gather), Some(Job::Mine));
         assert_eq!(p.pick(|j| matches!(j, Job::Build | Job::Repair)), Some(Job::Repair));
@@ -364,11 +372,11 @@ mod tests {
 
     #[test]
     fn four_clicks_come_back_to_the_same_priority() {
-        let mut p = Priorities([Normal; 6]);
+        let mut p = Priorities([Normal; 8]);
         for _ in 0..4 {
             p.cycle(Job::Mine);
         }
-        assert_eq!(p, Priorities([Normal; 6]));
+        assert_eq!(p, Priorities([Normal; 8]));
     }
 
     #[test]

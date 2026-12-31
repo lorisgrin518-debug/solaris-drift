@@ -3,6 +3,8 @@ use bevy::ui::FocusPolicy;
 
 use crate::buildings::Building;
 use crate::colonists::Colonist;
+use crate::food::Dish;
+use crate::food_ui::spawn_dishes;
 use crate::state::{
     ActiveDilemma, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind, Selection, TriggerRaidEvent,
     WeaponKind,
@@ -26,7 +28,6 @@ impl Plugin for UiExtrasPlugin {
 struct CraftingPanelRoot;
 #[derive(Component)]
 enum CraftAction {
-    CookMeals,
     CraftMedkit,
     ForgePlasma,
     ForgeArmor,
@@ -36,7 +37,6 @@ enum CraftAction {
 impl CraftAction {
     fn required_building(&self) -> Option<BuildingType> {
         match self {
-            Self::CookMeals => Some(BuildingType::Kitchen),
             Self::CraftMedkit | Self::ForgePlasma | Self::ForgeArmor => Some(BuildingType::Workshop),
             Self::Close => None,
         }
@@ -77,8 +77,8 @@ fn setup_crafting_panel(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 top: Val::Px(200.0),
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-195.0)),
-                width: Val::Px(390.0),
+                margin: UiRect::left(Val::Px(-215.0)),
+                width: Val::Px(430.0),
                 padding: UiRect::all(Val::Px(14.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -97,14 +97,14 @@ fn setup_crafting_panel(mut commands: Commands) {
                 TextFont { font_size: 15.0, ..default() },
                 TextColor(TEXT_GOLD),
             ));
+            spawn_dishes(panel);
             panel.spawn((
-                Text::new("Repas : Cuisine alimentee. Kits, armes et armures : Atelier alimente."),
+                Text::new("Kits, armes et armures (Atelier alimente)"),
                 TextFont { font_size: 11.5, ..default() },
-                TextColor(TEXT_MAIN),
+                TextColor(TEXT_GOLD),
             ));
 
             let recipes = [
-                ("Cuisiner 2 Repas chauds (8 Rations)", CraftAction::CookMeals),
                 ("Fabriquer 1 Kit medical (6F 4C)", CraftAction::CraftMedkit),
                 ("Forger Fusil a plasma (16F 10C -> +100% degats)", CraftAction::ForgePlasma),
                 ("Forger Armure composite (14F 12R -> -45% degats)", CraftAction::ForgeArmor),
@@ -164,15 +164,6 @@ fn handle_craft_buttons(
                     }
                 }
                 match act {
-                CraftAction::CookMeals => {
-                    if state.food >= 8.0 {
-                        state.food -= 8.0;
-                        state.meals += 2;
-                        state.log("Cuisine : +2 Repas chauds prepares.");
-                    } else {
-                        state.log("Il faut 8 Rations pour cuisiner.");
-                    }
-                }
                 CraftAction::CraftMedkit => {
                     if state.scrap >= 6.0 && state.crystal >= 4.0 {
                         state.scrap -= 6.0;
@@ -402,7 +393,7 @@ fn handle_dilemma_buttons(
                         (1, DilemmaPick::A) => {
                             state.scrap += 25.0;
                             state.meds += 2;
-                            state.meals += 3;
+                            state.pantry.add(Dish::Flatbread, 3);
                             raid_ev.send(TriggerRaidEvent { size: 4, label: "BALISE ORBITALE".into() });
                             state.log("Capsule pillee : +25F, +2 Kits, +3 Repas - ASSAUT!");
                         }
@@ -425,7 +416,7 @@ fn handle_dilemma_buttons(
                         (_, DilemmaPick::A) => {
                             state.water = (state.water - 10.0).max(0.0);
                             state.food += 22.0;
-                            state.meals += 2;
+                            state.pantry.add(Dish::Flatbread, 2);
                             state.science += 15.0;
                             state.log("Echange avec le troupeau : +22 Rations, +2 Repas, +15 Sci.");
                         }

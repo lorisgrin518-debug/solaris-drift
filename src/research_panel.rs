@@ -127,7 +127,7 @@ fn sync_panel(
                         topic_row(c, Topic::Species(s), known, name, detail);
                     }
                     if content.species.len() < Species::ALL.len() {
-                        c.spawn(text("Cueillez une plante, apprivoisez un animal ou\nabattez une creature pour trouver d'autres especes.", 11.0, TEXT_MUTED));
+                        c.spawn(text("Cueillez une plante, apprivoisez ou chassez un\nanimal, abattez une creature pour trouver d'autres especes.", 11.0, TEXT_MUTED));
                     }
                 });
                 cols.spawn(column).with_children(|c| {

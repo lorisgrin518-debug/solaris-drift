@@ -67,10 +67,10 @@ impl Species {
     /// Ce que l'étude apprend à l'équipage.
     pub fn finding(self) -> &'static str {
         match self {
-            Self::Gourd => "Pleine d'eau : recolte doublee",
-            Self::Aloe => "1 kit medical par plante entiere",
-            Self::Lily => "La cueillir apaise la Resonance",
-            Self::Ember => "Baies nourrissantes : recolte doublee, moral +",
+            Self::Gourd => "Pleine d'eau : recolte doublee ; se cultive",
+            Self::Aloe => "1 kit medical par plante ; se cultive",
+            Self::Lily => "Apaise la Resonance ; se cultive",
+            Self::Ember => "Recolte doublee, moral + ; se cultive",
             Self::Dromacristal | Self::Fennec | Self::Carapace => "Apprivoise, il produit 50% de rations en plus",
             _ => "Points faibles connus : degats +25%",
         }
@@ -106,7 +106,7 @@ impl Project {
         match self {
             Self::DewFilters => "Condenseurs : eau +40%",
             Self::FieldMedicine => "Kits medicaux : +20 sante",
-            Self::Irrigation => "Ombrieres : rations +50%",
+            Self::Irrigation => "Champs et ombrieres : +50%",
             Self::SolarCells => "Panneaux solaires : +25%",
         }
     }

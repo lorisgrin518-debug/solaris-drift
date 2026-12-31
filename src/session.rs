@@ -87,6 +87,7 @@ mod tests {
     use crate::buildings::BuildingsPlugin;
     use crate::colonists::ColonistsPlugin;
     use crate::fauna::FaunaPlugin;
+    use crate::food::{FoodPlugin, Pantry};
     use crate::outcome::{Outcome, OutcomePlugin};
     use crate::shaders::OasisWaterMaterial;
     use crate::state::{DamageBuildingEvent, SpawnVfxEvent, TriggerRaidEvent};
@@ -108,7 +109,7 @@ mod tests {
             .add_event::<DamageBuildingEvent>()
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
-            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin));
+            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin));
         app.update();
         app
     }
@@ -227,7 +228,7 @@ mod tests {
             world.entity_mut(e).despawn_recursive();
         }
         let mut st = world.resource_mut::<ColonyState>();
-        (st.water, st.food, st.meals) = (0.0, 0.0, 0);
+        (st.water, st.food, st.pantry) = (0.0, 0.0, Pantry::empty());
 
         run_hours(&mut app, 12.0);
         assert_eq!(screen(&app), AppScreen::Playing, "la mort ne doit pas etre immediate");
@@ -280,7 +281,7 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 6]);
+            c.priorities = Priorities([Priority::Never; 8]);
         }
         for mut n in world.query::<&mut ResourceNode>().iter_mut(world) {
             n.marked = true;
@@ -300,10 +301,10 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 6]);
+            c.priorities = Priorities([Priority::Never; 8]);
         }
         // Teo est incapable de soigner
-        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
+        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
         crew_member(world, "Iris Kalo").injured = true;
         run_hours(&mut app, 4.0);
         assert_eq!(app.world().resource::<ColonyState>().meds, 2);
@@ -356,6 +357,47 @@ mod tests {
         assert!(st.meds > 2, "une fois l'usage connu, la cueillette reprend et donne des kits");
     }
 
+    #[test]
+    fn a_marked_animal_is_hunted_and_the_herd_comes_back() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut a in world.query::<&mut PeacefulAnimal>().iter_mut(world) {
+            a.toggle_hunt();
+        }
+        run_hours(&mut app, 24.0);
+        assert!(app.world().resource::<ColonyState>().meat > 0.0);
+        assert!(count::<PeacefulAnimal>(&mut app) < 4);
+        run_hours(&mut app, 140.0);
+        assert_eq!(count::<PeacefulAnimal>(&mut app), 4);
+    }
+
+    /// Trois champs et une cuisine doivent nourrir l'équipage sans aucune autre aide.
+    #[test]
+    fn fields_and_a_kitchen_feed_the_crew() {
+        use crate::food::Field;
+        use crate::state::BuildingType;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for i in 0..3 {
+            world.spawn((Building::built(BuildingType::Field), Field::default(), Transform::from_xyz(-9.0 + i as f32 * 5.0, 0.0, 12.0), Visibility::default()));
+        }
+        world.spawn((Building::built(BuildingType::Kitchen), Transform::from_xyz(9.0, 0.0, 9.0)));
+        world.spawn((Building::built(BuildingType::Battery), Transform::from_xyz(12.0, 0.0, 9.0)));
+        for day in 1..=6 {
+            run_hours(&mut app, 24.0);
+            let world = app.world_mut();
+            let morale: Vec<i32> = world.query::<&Colonist>().iter(world).map(|c| c.morale as i32).collect();
+            let st = world.resource::<ColonyState>();
+            println!("CHAMPS J+{day} rations{:.0} repas{} eau{:.0} moral{morale:?}", st.food, st.pantry.total(), st.water);
+        }
+        let world = app.world_mut();
+        let st = world.resource::<ColonyState>();
+        assert!(st.food > 40.0 && st.food < 199.0 && st.pantry.total() > 0 && st.water > 20.0);
+        assert!(world.query::<&Colonist>().iter(world).all(|c| c.health > 90.0));
+    }
+
     /// Sans aucun choix du joueur, aucune carte ne doit provoquer d'assaut les premiers jours.
     #[test]
     fn an_untouched_colony_is_safe_for_three_days_on_every_map() {
@@ -392,7 +434,7 @@ mod tests {
             let st = world.resource::<ColonyState>();
             println!(
                 "BILAN J+{day} hp{hp:?} moral{morale:?} eau{:.0} rations{:.0} repas{} ferr{:.0} roche{:.0} cristal{:.0} reson{:.0}",
-                st.water, st.food, st.meals, st.scrap, st.stone, st.crystal, st.resonance
+                st.water, st.food, st.pantry.total(), st.scrap, st.stone, st.crystal, st.resonance
             );
             if day == 1 {
                 assert!(hp.iter().all(|h| *h > 0));

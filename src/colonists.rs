@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building, BuildingPart};
-use crate::fauna::HostileCreature;
+use crate::fauna::{HostileCreature, PeacefulAnimal};
+use crate::food::{cook, next_dish, Dish, Field};
 use crate::research::{Topic, SPECIES_SCIENCE};
 use crate::schedule::{Schedule, Slot};
 use crate::session::NewGameSet;
@@ -63,6 +64,7 @@ pub struct Colonist {
     /// Tâche choisie automatiquement ; en changer remet le travail en cours à zéro.
     pub job: Option<Job>,
     pub schedule: Schedule,
+    pub last_dish: Option<Dish>,
 }
 
 /// Un colon épuisé s'endort sous ce seuil...
@@ -101,16 +103,40 @@ impl Colonist {
             work_timer: 0.0,
             progress: 0.0,
             walk_phase: 0.0,
-            skills: Skills::new([4; 6], [Interest::Neutral; 6]),
+            skills: Skills::new([4; 7], [Interest::Neutral; 7]),
             traits: &[],
-            priorities: Priorities([Priority::Normal; 6]),
+            priorities: Priorities([Priority::Normal; 8]),
             job: None,
             schedule: Schedule::default(),
+            last_dish: None,
         }
     }
 
     pub fn mods(&self) -> TraitMods {
         Trait::combined(self.traits)
+    }
+
+    /// Mange le meilleur plat prêt, sinon des rations, sinon de la viande crue.
+    fn eat(&mut self, state: &mut ColonyState) {
+        let (food, water, morale) = if let Some(dish) = state.pantry.serve(self.last_dish) {
+            let (food, water) = dish.nutrition();
+            let morale = dish.morale(self.last_dish);
+            self.last_dish = Some(dish);
+            (food, water, morale)
+        } else if state.food >= 4.0 {
+            state.food -= 4.0;
+            self.last_dish = None;
+            (60.0, 0.0, 0.0)
+        } else if state.meat >= 3.0 {
+            state.meat -= 3.0;
+            self.last_dish = None;
+            (45.0, 0.0, -5.0)
+        } else {
+            return;
+        };
+        self.food = (self.food + food).min(100.0);
+        self.water = (self.water + water).min(100.0);
+        self.morale = (self.morale + morale).clamp(0.0, 100.0);
     }
 
     fn set_job(&mut self, job: Option<Job>) {
@@ -234,28 +260,28 @@ fn spawn_colonists(
     ];
     use Interest::{Dislikes, Incapable, Likes, Neutral};
     use Priority::{High, Low, Never, Normal};
-    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat, Science
-    // Priorités : Soigner, Construire, Reparer, Cueillir, Extraire, Etudier
-    let profiles: [(Skills, &'static [Trait], [Priority; 6]); 4] = [
+    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat, Science, Cuisine
+    // Priorités : Soigner, Construire, Reparer, Cuisiner, Chasser, Cultiver, Extraire, Etudier
+    let profiles: [(Skills, &'static [Trait], [Priority; 8]); 4] = [
         (
-            Skills::new([7, 4, 2, 2, 3, 4], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral]),
+            Skills::new([7, 4, 2, 2, 3, 4, 2], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral, Neutral]),
             &[Trait::MasterBuilder, Trait::Tireless, Trait::BigEater],
-            [Low, High, High, Never, Normal, Low],
+            [Low, High, High, Low, Low, Never, Normal, Low],
         ),
         (
-            Skills::new([3, 6, 3, 0, 7, 1], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes]),
+            Skills::new([3, 6, 3, 0, 7, 1, 5], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes, Likes]),
             &[Trait::Scavenger, Trait::SharpEye, Trait::HeavySleeper],
-            [Never, Normal, Normal, Normal, High, Never],
+            [Never, Normal, Normal, High, High, Normal, High, Never],
         ),
         (
-            Skills::new([2, 3, 8, 4, 2, 5], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral]),
+            Skills::new([2, 3, 8, 4, 2, 5, 4], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral, Neutral]),
             &[Trait::GreenThumb, Trait::Frugal, Trait::Fragile],
-            [Normal, Low, Never, High, Low, Normal],
+            [Normal, Low, Never, Normal, Never, High, Low, Normal],
         ),
         (
-            Skills::new([2, 2, 4, 8, 3, 6], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes]),
+            Skills::new([2, 2, 4, 8, 3, 6, 1], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes, Dislikes]),
             &[Trait::Surgeon, Trait::Optimist, Trait::Pacifist],
-            [High, Normal, Low, Normal, Never, High],
+            [High, Normal, Low, Never, Never, Normal, Never, High],
         ),
     ];
     let head_mat = materials.add(StandardMaterial {
@@ -340,6 +366,8 @@ fn update_colonists(
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform), (Without<Colonist>, Without<Building>)>,
     mut nests: Query<(&mut AlienNest, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>)>,
     mut monoliths: Query<(&mut Monolith, &Transform), (Without<Colonist>, Without<Building>, Without<ResourceNode>, Without<AlienNest>)>,
+    mut fields: Query<&mut Field>,
+    mut animals: Query<(Entity, &mut PeacefulAnimal, &Transform), Without<Colonist>>,
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
@@ -395,9 +423,8 @@ fn update_colonists(
             state.water -= 4.0;
             c.water = (c.water + 60.0).min(100.0);
         }
-        if c.food < 30.0 && (state.meals > 0 || state.food >= 4.0) {
-            if state.meals > 0 { state.meals -= 1; c.food = (c.food + 80.0).min(100.0); c.morale = (c.morale + 10.0).min(100.0); }
-            else { state.food -= 4.0; c.food = (c.food + 60.0).min(100.0); }
+        if c.food < 30.0 {
+            c.eat(&mut state);
         }
         if c.suffer_deprivation(hours) {
             state.log(format!("{} manque d'eau ou de nourriture et perd de la sante !", c.name));
@@ -566,7 +593,7 @@ fn update_colonists(
 
         // --- IA autonome à regroupement spatial ---
         // Pour chaque tâche, la cible la plus proche ; puis la priorité du colon décide
-        let mut targets: [Option<(Entity, Vec3, f32)>; 6] = [None; 6];
+        let mut targets: [Option<(Entity, Vec3, f32)>; 8] = [None; 8];
         let here = tr.translation;
         let mut offer = |job: Job, target: Entity, pos: Vec3| {
             let d = here.distance(pos);
@@ -584,6 +611,9 @@ fn update_colonists(
             if b.kind == BuildingType::Lab && b.efficiency() > 0.0 && state.research.topic().is_some() {
                 offer(Job::Study, b_ent, btr.translation);
             }
+            if b.kind == BuildingType::Kitchen && b.efficiency() > 0.0 && next_dish(&state).is_some() {
+                offer(Job::Cook, b_ent, btr.translation);
+            }
             let needs_build = b.status == BuildStatus::Blueprint;
             let needs_repair = b.status == BuildStatus::Built && b.hp_ratio() < 0.92 && (time.elapsed_secs() - b.last_hit) > 4.0 && state.scrap >= 1.0;
             if needs_build {
@@ -592,10 +622,25 @@ fn update_colonists(
                 offer(Job::Repair, b_ent, btr.translation);
             }
         }
+        for (a_ent, a, atr) in &animals {
+            if a.hunted && a.hp > 0.0 {
+                offer(Job::Hunt, a_ent, atr.translation);
+            }
+        }
         for (n_ent, n, ntr) in &nodes {
             if n.marked && n.amount > 0.0 && n.kind.species().map_or(true, |s| state.research.worth_picking(s)) {
                 offer(node_job(n.kind), n_ent, ntr.translation);
             }
+        }
+
+        // Un champ qui attend passe avant la cueillette sauvage
+        let field = buildings
+            .iter()
+            .filter(|(e, b, _)| b.efficiency() > 0.0 && fields.get(*e).is_ok_and(|f| f.needs_work(&state)))
+            .map(|(e, _, t)| (e, t.translation, here.distance(t.translation)))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if field.is_some() {
+            targets[Job::Gather as usize] = field;
         }
 
         let job = c.priorities.pick(|j| targets[j as usize].is_some() && c.skills.can(j.skill()) && (!relaxing || j == Job::Heal));
@@ -627,6 +672,46 @@ fn update_colonists(
                     c.work_timer = 0.0;
                     // De 35 à 85 points selon le niveau (55 à la main, sans médecin)
                     treated.push((target, 35.0 + 5.0 * c.skills.level(Skill::Medicine) as f32 + state.research.medkit_bonus()));
+                }
+            }
+        } else if job == Job::Cook {
+            c.status = "Cuisine";
+            if tr.translation.distance(target_pos) > 2.2 {
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+            } else {
+                c.work_timer += c.practice(Skill::Cooking, work, &mut state);
+                c.progress = c.work_timer / 5.0;
+                if c.work_timer >= 5.0 {
+                    c.work_timer = 0.0;
+                    if let Some(dish) = cook(&mut state) {
+                        state.log(format!("{} a cuisine : {}.", c.name, dish.name()));
+                    }
+                }
+            }
+        } else if job == Job::Hunt {
+            c.status = "Chasse";
+            if tr.translation.distance(target_pos) > c.attack_range() * 0.8 {
+                move_toward(&mut tr, target_pos, 3.8 * spd_mult * dt, &mut c.walk_phase);
+            } else {
+                c.work_timer += dt;
+                if c.work_timer >= 1.0 {
+                    c.work_timer = 0.0;
+                    // Un autre chasseur a pu l'abattre au même instant
+                    if let Some((_, mut a, _)) = animals.get_mut(target).ok().filter(|(_, a, _)| a.hp > 0.0) {
+                        let color = Color::srgb(1.0, 0.78, 0.25);
+                        let to = target_pos + Vec3::Y * 0.7;
+                        vfx_ev.send(SpawnVfxEvent::Laser { from: tr.translation + Vec3::Y * 1.15, to, color });
+                        vfx_ev.send(SpawnVfxEvent::Spark { pos: to, color });
+                        let damage = c.attack_damage() * state.research.damage_against(a.species);
+                        a.hit(damage, target_pos, tr.translation);
+                        c.practice(Skill::Combat, 2.0, &mut state);
+                        if a.hp <= 0.0 {
+                            state.meat += a.meat();
+                            state.log(format!("{} rapporte {:.0} viandes.", c.name, a.meat()));
+                            state.collect_sample(a.species);
+                            commands.entity(target).despawn_recursive();
+                        }
+                    }
                 }
             }
         } else if job == Job::Study {
@@ -678,6 +763,18 @@ fn update_colonists(
                             }
                         }
                     }
+                }
+            }
+        } else if let Ok(mut field) = fields.get_mut(target) {
+            c.status = if field.ripe() { "Recolte le champ" } else { "Seme" };
+            if tr.translation.distance(target_pos) > 2.4 {
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+            } else {
+                c.work_timer += c.practice(Skill::Botany, work, &mut state);
+                c.progress = c.work_timer / 4.0;
+                if c.work_timer >= 4.0 {
+                    c.work_timer = 0.0;
+                    field.work(&mut state);
                 }
             }
         } else {
@@ -902,8 +999,8 @@ mod tests {
     fn skill_speeds_up_work_and_traits_change_needs() {
         let mut state = ColonyState::default();
         let (mut novice, mut expert) = (colonist(), colonist());
-        novice.skills = Skills::new([0; 6], [Interest::Neutral; 6]);
-        expert.skills = Skills::new([9; 6], [Interest::Neutral; 6]);
+        novice.skills = Skills::new([0; 7], [Interest::Neutral; 7]);
+        expert.skills = Skills::new([9; 7], [Interest::Neutral; 7]);
         assert!(expert.practice(Skill::Mining, 1.0, &mut state) > novice.practice(Skill::Mining, 1.0, &mut state));
         assert!(expert.attack_damage() > novice.attack_damage());
 
@@ -919,8 +1016,8 @@ mod tests {
     fn liked_work_lifts_morale_and_talents_double_the_pace() {
         let mut state = ColonyState::default();
         let (mut happy, mut grumpy) = (colonist(), colonist());
-        happy.skills = Skills::new([4; 6], [Interest::Likes; 6]);
-        grumpy.skills = Skills::new([4; 6], [Interest::Dislikes; 6]);
+        happy.skills = Skills::new([4; 7], [Interest::Likes; 7]);
+        grumpy.skills = Skills::new([4; 7], [Interest::Dislikes; 7]);
         let normal = happy.practice(Skill::Botany, 20.0, &mut state);
         grumpy.practice(Skill::Botany, 20.0, &mut state);
         assert!(happy.morale > 75.0 && grumpy.morale < 75.0);

@@ -241,7 +241,7 @@ fn handle_world_clicks(
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
     nests: Query<(Entity, &Transform), With<AlienNest>>,
     monoliths: Query<(Entity, &Transform), With<Monolith>>,
-    animals: Query<(Entity, &Transform), With<PeacefulAnimal>>,
+    mut animals: Query<(Entity, &Transform, &mut PeacefulAnimal)>,
     ui_interactions: Query<&Interaction>,
 ) {
     if ui_interactions.iter().any(|i| *i != Interaction::None) { return; }
@@ -270,7 +270,7 @@ fn handle_world_clicks(
             sel.selected = Some(SelectedKind::Monolith(e));
         } else if let Some((e, _)) = nests.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Nest(e));
-        } else if let Some((e, _)) = animals.iter().filter(|(_, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+        } else if let Some((e, _, _)) = animals.iter().filter(|(_, t, _)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Animal(e));
         } else if let Some((e, _, _)) = nodes.iter().filter(|(_, _, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Resource(e));
@@ -302,6 +302,8 @@ fn handle_world_clicks(
                     rn.marked = true;
                     col.order = ColonistOrder::Harvest(r_ent);
                     state.log(format!("{} va recolter ce gisement.", col.name));
+                } else if let Some((_, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
+                    state.log(a.toggle_hunt());
                 } else {
                     col.order = ColonistOrder::MoveTo(hit);
                 }
@@ -309,6 +311,8 @@ fn handle_world_clicks(
         } else if let Some((_, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
             rn.marked = !rn.marked;
             state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
+        } else if let Some((_, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
+            state.log(a.toggle_hunt());
         }
     }
 }

@@ -6,6 +6,8 @@ use crate::buildings::{BuildStatus, Building};
 use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
+use crate::food::Field;
+use crate::food_ui::spawn_choices;
 use crate::icons::{Icon, Icons};
 use crate::skills::{Interest, Skill};
 use crate::state::{
@@ -201,7 +203,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                 ))
                 .with_children(|bar| {
                     for icon in [
-                        Icon::Scrap, Icon::Stone, Icon::Crystal, Icon::Water, Icon::Food, Icon::Meal, Icon::Medkit, Icon::Science,
+                        Icon::Scrap, Icon::Stone, Icon::Crystal, Icon::Water, Icon::Food, Icon::Meat, Icon::Meal, Icon::Medkit, Icon::Science,
                     ] {
                         bar.spawn(Node {
                             width: Val::Px(34.0),
@@ -299,6 +301,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                         row.spawn((HealBtn, button(Color::srgb(0.16, 0.56, 0.34)))).with_children(|b| {
                             b.spawn(text("Soigner (1 Kit)", 12.0, Color::WHITE));
                         });
+                        spawn_choices(row);
                     });
             });
 
@@ -676,7 +679,8 @@ fn update_hud_text(
                 Icon::Crystal => stock(state.crystal),
                 Icon::Water => stock(state.water),
                 Icon::Food => stock(state.food),
-                Icon::Meal => (state.meals.to_string(), TEXT_MAIN),
+                Icon::Meat => stock(state.meat),
+                Icon::Meal => (state.pantry.total().to_string(), TEXT_MAIN),
                 Icon::Medkit => (state.meds.to_string(), TEXT_MAIN),
                 _ => (format!("{:.0}", state.science), TEXT_MAIN),
             },
@@ -703,7 +707,7 @@ fn update_selection_panel(
     sel: Res<Selection>,
     world_q: (
         Query<&Colonist>,
-        Query<&Building>,
+        Query<(&Building, Option<&Field>)>,
         Query<&ResourceNode>,
         Query<&AlienNest>,
         Query<&Monolith>,
@@ -743,7 +747,7 @@ fn update_selection_panel(
                     .collect();
                 let traits: Vec<_> = c.traits.iter().map(|t| format!("{} ({})", t.name(), t.desc())).collect();
                 info = format!(
-                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / attaquer nid / activer monolithe",
+                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
                     c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale,
                     c.weapon.name(), c.armor.name(), skills.join(" | "), tastes, traits.join("\n")
                 );
@@ -753,7 +757,7 @@ fn update_selection_panel(
             }
         }
         Some(SelectedKind::Building(e)) => {
-            if let Ok(b) = buildings.get(e) {
+            if let Ok((b, field)) = buildings.get(e) {
                 info = format!(
                     "BATIMENT : {}\n{}\nEtat : {}\nPV : {:.0} / {:.0} ({:.0}%)\nEfficacite : {:.0}% | Surchauffe : {:.0}%",
                     b.kind.name(), b.kind.desc(), b.state_label(),
@@ -763,6 +767,9 @@ fn update_selection_panel(
                     BuildingType::Depot => info.push_str(&format!("\nStock maximum : {:.0} par ressource", state.storage_cap)),
                     BuildingType::Battery => info.push_str(&format!("\nReseau : {:.0} / {:.0} Wh stockes", state.power_stored, state.power_capacity)),
                     _ => {}
+                }
+                if let Some(field) = field.filter(|_| b.status == BuildStatus::Built) {
+                    info.push_str(&field.describe());
                 }
                 show_action = Some(if b.status == BuildStatus::Ruined { "Deblayer (recupere 30%)" } else { "Simuler un impact" });
             }
@@ -795,10 +802,10 @@ fn update_selection_panel(
         Some(SelectedKind::Animal(e)) => {
             if let Ok(a) = animals.get(e) {
                 info = format!(
-                    "FAUNE PACIFIQUE : {}\nStatut : {}\n\nUn animal apprivoise reste pres de la base et produit des rations en continu.\n{}",
+                    "FAUNE PACIFIQUE : {}\nStatut : {}\n\nApprivoise, il reste pres de la base et produit des rations en continu. Chasse, il donne de la viande.\n{}",
                     state.research.name_of(a.species),
                     if a.tamed { "Apprivoise (camp)" } else { "Sauvage" },
-                    if state.research.knows(a.species) { a.species.finding() } else { "Espece inconnue : a apprivoiser puis a etudier au Bureau de recherche." }
+                    if state.research.knows(a.species) { a.species.finding() } else { "Espece inconnue : a apprivoiser ou a chasser, puis a etudier au Bureau de recherche." }
                 );
                 if !a.tamed {
                     show_action = Some("Apprivoiser (6 Rations)");
@@ -1009,6 +1016,7 @@ fn handle_context_actions(
                     if !a.tamed && state.food >= 6.0 {
                         state.food -= 6.0;
                         a.tamed = true;
+                        a.hunted = false;
                         let name = state.research.name_of(a.species);
                         state.log(format!("{name} apprivoise ! Il rejoint le camp."));
                         state.collect_sample(a.species);
