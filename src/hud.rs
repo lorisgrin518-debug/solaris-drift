@@ -23,7 +23,8 @@ impl Plugin for HudPlugin {
         app.init_resource::<Icons>()
             .add_systems(Startup, setup_hud)
             .add_systems(OnEnter(AppScreen::MainMenu), hide_hud)
-            .add_systems(OnEnter(AppScreen::Playing), (show_hud, populate_crew))
+            .add_systems(OnEnter(AppScreen::Playing), show_hud)
+            .add_systems(Update, populate_crew.run_if(in_state(AppScreen::Playing)))
             .add_systems(
                 Update,
                 (
@@ -106,6 +107,7 @@ enum HudBtn {
     Craft,
     Crew,
     Research,
+    Expedition,
     Alert,
     Menu,
 }
@@ -353,7 +355,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                         });
                 }
                 col.spawn((
-                    Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)), column_gap: Val::Px(6.0), ..default() },
+                    Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)), column_gap: Val::Px(3.0), ..default() },
                     Interaction::default(),
                     BackgroundColor(PANEL),
                     BorderRadius::top(Val::Px(12.0)),
@@ -364,13 +366,14 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                     entries.push((HudBtn::Craft, Icon::Hammer, "Fabriquer"));
                     entries.push((HudBtn::Crew, Icon::Crew, "Equipage"));
                     entries.push((HudBtn::Research, Icon::Science, "Recherche"));
+                    entries.push((HudBtn::Expedition, Icon::Compass, "Expedition"));
                     entries.push((HudBtn::Alert, Icon::Siren, "Alerte"));
                     for (btn, icon, label) in entries {
                         bar.spawn((
                             Button,
                             btn,
                             Node {
-                                width: Val::Px(76.0),
+                                width: Val::Px(73.0),
                                 padding: UiRect::vertical(Val::Px(5.0)),
                                 flex_direction: FlexDirection::Column,
                                 align_items: AlignItems::Center,
@@ -412,20 +415,20 @@ fn show_hud(mut q: Query<&mut Visibility, With<HudRoot>>) {
     }
 }
 
-/// Crée portraits et étiquettes, une seule fois par partie.
+/// Crée le portrait et l'étiquette de chaque nouveau colon.
 fn populate_crew(
     mut commands: Commands,
     icons: Res<Icons>,
     row_q: Query<Entity, With<CrewRow>>,
-    existing: Query<(), With<CrewUi>>,
+    existing: Query<&CrewPortrait>,
     colonists: Query<(Entity, &Colonist)>,
     mut sel: ResMut<Selection>,
 ) {
-    if !existing.is_empty() {
-        return;
-    }
     let Ok(row) = row_q.get_single() else { return };
     for (i, (ent, col)) in colonists.iter().enumerate() {
+        if existing.iter().any(|p| p.0 == ent) {
+            continue;
+        }
         if i == 0 && sel.selected.is_none() {
             sel.selected = Some(SelectedKind::Colonist(ent));
         }
@@ -445,7 +448,7 @@ fn populate_crew(
                 c.spawn((
                     Button,
                     CrewPortrait(ent),
-                    ImageNode::new(icons.portraits[i % icons.portraits.len()].clone()),
+                    ImageNode::new(icons.portraits[col.face % icons.portraits.len()].clone()),
                     Node { width: Val::Px(66.0), height: Val::Px(66.0), border: UiRect::all(Val::Px(2.0)), ..default() },
                     BorderColor(Color::NONE),
                     BorderRadius::all(Val::Px(5.0)),
@@ -593,7 +596,7 @@ fn update_world_labels(
         let screen = colonists
             .get(label.0)
             .ok()
-            .filter(|(c, _)| c.is_alive())
+            .filter(|(c, _)| c.is_present())
             .and_then(|(_, tr)| cam.world_to_viewport(cam_tr, tr.translation() + Vec3::Y * 2.6).ok());
         if let Some(mut p) = screen {
             // Colons groupés : les étiquettes s'empilent au lieu de se recouvrir
@@ -753,7 +756,7 @@ fn update_selection_panel(
                 );
                 show_action = Some("Mode Auto");
                 show_post = true;
-                show_heal = c.is_alive() && (c.injured || c.health < 95.0);
+                show_heal = c.is_present() && (c.injured || c.health < 95.0);
             }
         }
         Some(SelectedKind::Building(e)) => {
@@ -875,6 +878,7 @@ fn update_build_menu(
             HudBtn::Craft => sel.crafting_open,
             HudBtn::Crew => sel.crew_open,
             HudBtn::Research => sel.research_open,
+            HudBtn::Expedition => sel.expedition_open,
             HudBtn::Alert => state.alert,
             HudBtn::Menu => false,
         };
@@ -918,15 +922,19 @@ fn handle_hud_buttons(
             // Ces fenêtres occupent la même place : ouvrir l'une ferme les autres
             HudBtn::Craft => {
                 sel.crafting_open = !sel.crafting_open;
-                (sel.crew_open, sel.research_open) = (false, false);
+                (sel.crew_open, sel.research_open, sel.expedition_open) = (false, false, false);
             }
             HudBtn::Crew => {
                 sel.crew_open = !sel.crew_open;
-                (sel.crafting_open, sel.research_open) = (false, false);
+                (sel.crafting_open, sel.research_open, sel.expedition_open) = (false, false, false);
             }
             HudBtn::Research => {
                 sel.research_open = !sel.research_open;
-                (sel.crafting_open, sel.crew_open) = (false, false);
+                (sel.crafting_open, sel.crew_open, sel.expedition_open) = (false, false, false);
+            }
+            HudBtn::Expedition => {
+                sel.expedition_open = !sel.expedition_open;
+                (sel.crafting_open, sel.crew_open, sel.research_open) = (false, false, false);
             }
             HudBtn::Alert => {
                 state.alert = !state.alert;

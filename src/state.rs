@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::expedition::Expeditions;
 use crate::food::Pantry;
 use crate::research::{Research, Species};
 
@@ -257,6 +258,8 @@ pub struct ColonyState {
     pub built_count: u32,
     pub harvested_count: u32,
     pub research: Research,
+    #[serde(skip)]
+    pub expeditions: Expeditions,
     pub kills: HashMap<Species, u32>,
     /// Heures écoulées depuis que les troupeaux sont incomplets.
     pub herd_timer: f32,
@@ -296,6 +299,7 @@ impl Default for ColonyState {
             built_count: 0,
             harvested_count: 0,
             research: Research::default(),
+            expeditions: Expeditions::default(),
             kills: HashMap::new(),
             herd_timer: 0.0,
             logs: vec![
@@ -478,6 +482,7 @@ pub struct Selection {
     pub crew_open: bool,
     pub crew_tab: CrewTab,
     pub research_open: bool,
+    pub expedition_open: bool,
     pub open_category: Option<BuildCategory>,
 }
 

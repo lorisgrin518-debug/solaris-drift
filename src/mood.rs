@@ -19,6 +19,7 @@ pub enum Cause {
     Berries,
     Grief,
     Relief,
+    Adventure,
 }
 
 impl Cause {
@@ -40,6 +41,7 @@ impl Cause {
             Self::Berries => "Baies sucrees",
             Self::Grief => "Deuil",
             Self::Relief => "A vide son sac",
+            Self::Adventure => "Retour d'expedition",
         }
     }
 
@@ -58,6 +60,7 @@ impl Cause {
             Self::Berries => 3.0,
             Self::Grief => -20.0,
             Self::Relief => 30.0,
+            Self::Adventure => 8.0,
         }
     }
 
@@ -66,6 +69,7 @@ impl Cause {
         match self {
             Self::Survivor | Self::Grief => 72.0,
             Self::Relief => 30.0,
+            Self::Adventure => 40.0,
             Self::OwnRoom | Self::BareGround | Self::Fun | Self::Fireside => 22.0,
             Self::LikedWork | Self::HatedWork | Self::Berries => 8.0,
             _ => 16.0,
@@ -84,6 +88,7 @@ impl Cause {
             Self::Berries => 6,
             Self::Grief => 7,
             Self::Relief => 8,
+            Self::Adventure => 9,
         }
     }
 }

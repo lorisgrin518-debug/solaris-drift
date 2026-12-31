@@ -3,6 +3,8 @@ mod buildings;
 mod camera;
 mod colonists;
 mod crew_panel;
+mod expedition;
+mod expedition_panel;
 mod fauna;
 mod food;
 mod food_ui;
@@ -33,6 +35,8 @@ use buildings::BuildingsPlugin;
 use camera::CameraPlugin;
 use colonists::ColonistsPlugin;
 use crew_panel::CrewPanelPlugin;
+use expedition::ExpeditionPlugin;
+use expedition_panel::ExpeditionPanelPlugin;
 use fauna::FaunaPlugin;
 use hud::HudPlugin;
 use map::MapCode;
@@ -88,6 +92,7 @@ fn main() {
             HudPlugin,
             (CrewPanelPlugin, SchedulePlugin, ResearchPanelPlugin, FoodPlugin, FoodUiPlugin, MoodPanelPlugin),
             UiExtrasPlugin,
+            (ExpeditionPlugin, ExpeditionPanelPlugin),
         ))
         .run();
 }

@@ -37,6 +37,17 @@ pub enum ColonistOrder {
     ActivateMonolith(Entity),
 }
 
+/// Présence sur la carte, pour les expéditions.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Away {
+    Here,
+    /// Marche vers le bord de la zone.
+    Leaving(Vec3),
+    Gone,
+    /// Revient à son poste.
+    Returning,
+}
+
 #[derive(Component)]
 pub struct Colonist {
     pub name: &'static str,
@@ -71,6 +82,9 @@ pub struct Colonist {
     pub room: Option<Entity>,
     /// Éveillé la nuit loin de tout feu.
     in_the_dark: bool,
+    pub away: Away,
+    /// Numéro du portrait.
+    pub face: usize,
 }
 
 /// Un colon épuisé s'endort sous ce seuil...
@@ -121,11 +135,32 @@ impl Colonist {
             mood: Mood::new(),
             room: None,
             in_the_dark: false,
+            away: Away::Here,
+            face: 0,
         }
     }
 
     pub fn mods(&self) -> TraitMods {
         Trait::combined(self.traits)
+    }
+
+    /// Vivant et visible sur la carte.
+    pub fn is_present(&self) -> bool {
+        self.is_alive() && self.away != Away::Gone
+    }
+
+    pub fn depart(&mut self, trailhead: Vec3) {
+        self.away = Away::Leaving(trailhead);
+        self.order = ColonistOrder::Auto;
+        self.resting = false;
+        self.set_job(None);
+    }
+
+    /// Les vivres emportés ont tenu, mais la route fatigue.
+    pub fn come_back(&mut self, hours: f32) {
+        self.away = Away::Returning;
+        (self.food, self.water) = (50.0, 50.0);
+        self.rest = (self.rest - hours * 3.0).max(20.0);
     }
 
     /// Mange le meilleur plat prêt, sinon des rations, sinon de la viande crue.
@@ -199,7 +234,7 @@ impl Colonist {
     }
 
     /// Travaille pendant `work` secondes : renvoie le travail utile selon la compétence, qui progresse.
-    fn practice(&mut self, skill: Skill, work: f32, state: &mut ColonyState) -> f32 {
+    pub fn practice(&mut self, skill: Skill, work: f32, state: &mut ColonyState) -> f32 {
         let mods = self.mods();
         let useful = work * self.skills.factor(skill) * mods.work[skill as usize];
         match self.skills.interest(skill) {
@@ -222,7 +257,7 @@ impl Colonist {
     }
 
     fn needs_medkit(&self) -> bool {
-        self.is_alive() && (self.injured || self.health < 50.0)
+        self.is_present() && (self.injured || self.health < 50.0)
     }
 
     pub fn is_alive(&self) -> bool {
@@ -287,44 +322,115 @@ impl Colonist {
 #[derive(Component)]
 pub struct ColonistRing(pub Entity);
 
+/// Identité et aptitudes d'un colon.
+pub struct Profile {
+    pub name: &'static str,
+    role: &'static str,
+    suit: Color,
+    skills: Skills,
+    traits: &'static [Trait],
+    priorities: [Priority; 8],
+}
+
+/// Les quatre premiers forment l'équipage de départ, les autres sont perdus dans le désert.
+pub fn profiles() -> Vec<Profile> {
+    use Interest::{Dislikes, Incapable, Likes, Neutral};
+    use Priority::{High, Low, Never, Normal};
+    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat, Science, Cuisine
+    // Priorités : Soigner, Construire, Reparer, Cuisiner, Chasser, Cultiver, Extraire, Etudier
+    vec![
+        Profile {
+            name: "Ayla Varn",
+            role: "Ingenieure",
+            suit: Color::srgb(0.94, 0.62, 0.18),
+            skills: Skills::new([7, 4, 2, 2, 3, 4, 2], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral, Neutral]),
+            traits: &[Trait::MasterBuilder, Trait::Tireless, Trait::BigEater],
+            priorities: [Low, High, High, Low, Low, Never, Normal, Low],
+        },
+        Profile {
+            name: "Teo Marsh",
+            role: "Eclaireur",
+            suit: Color::srgb(0.25, 0.62, 0.94),
+            skills: Skills::new([3, 6, 3, 0, 7, 1, 5], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes, Likes]),
+            traits: &[Trait::Scavenger, Trait::SharpEye, Trait::HeavySleeper],
+            priorities: [Never, Normal, Normal, High, High, Normal, High, Never],
+        },
+        Profile {
+            name: "Iris Kalo",
+            role: "Botaniste",
+            suit: Color::srgb(0.38, 0.82, 0.44),
+            skills: Skills::new([2, 3, 8, 4, 2, 5, 4], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral, Neutral]),
+            traits: &[Trait::GreenThumb, Trait::Frugal, Trait::Fragile],
+            priorities: [Normal, Low, Never, Normal, Never, High, Low, Normal],
+        },
+        Profile {
+            name: "Dr. Senn",
+            role: "Medecin",
+            suit: Color::srgb(0.88, 0.32, 0.38),
+            skills: Skills::new([2, 2, 4, 8, 3, 6, 1], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes, Dislikes]),
+            traits: &[Trait::Surgeon, Trait::Optimist, Trait::Pacifist],
+            priorities: [High, Normal, Low, Never, Never, Normal, Never, High],
+        },
+        Profile {
+            name: "Mira Solen",
+            role: "Geologue",
+            suit: Color::srgb(0.66, 0.46, 0.88),
+            skills: Skills::new([4, 8, 1, 2, 3, 5, 2], [Neutral, Likes, Dislikes, Neutral, Neutral, Likes, Neutral]),
+            traits: &[Trait::Tireless, Trait::Frugal],
+            priorities: [Low, Normal, Normal, Never, Never, Never, High, Normal],
+        },
+        Profile {
+            name: "Joran Pike",
+            role: "Cuisinier",
+            suit: Color::srgb(0.20, 0.74, 0.72),
+            skills: Skills::new([3, 2, 6, 3, 2, 0, 8], [Neutral, Dislikes, Likes, Neutral, Neutral, Incapable, Likes]),
+            traits: &[Trait::GreenThumb, Trait::BigEater, Trait::Optimist],
+            priorities: [Low, Low, Low, High, Low, High, Never, Never],
+        },
+        Profile {
+            name: "Sana Reyes",
+            role: "Garde",
+            suit: Color::srgb(0.90, 0.84, 0.36),
+            skills: Skills::new([5, 4, 1, 3, 8, 1, 2], [Neutral, Neutral, Dislikes, Neutral, Likes, Dislikes, Neutral]),
+            traits: &[Trait::SharpEye, Trait::BigEater],
+            priorities: [Low, Normal, High, Never, High, Never, Normal, Never],
+        },
+        Profile {
+            name: "Eli Brandt",
+            role: "Chercheur",
+            suit: Color::srgb(0.84, 0.86, 0.90),
+            skills: Skills::new([4, 1, 3, 5, 0, 8, 2], [Neutral, Dislikes, Neutral, Neutral, Incapable, Likes, Neutral]),
+            traits: &[Trait::Frugal, Trait::Fragile],
+            priorities: [Normal, Normal, Low, Low, Never, Low, Never, High],
+        },
+    ]
+}
+
+/// Taille de l'équipage au début d'une partie.
+const STARTING_CREW: usize = 4;
+
 fn spawn_colonists(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     shared: Res<SharedMaterials>,
 ) {
-    let crew = [
-        ("Ayla Varn", "Ingenieure", Color::srgb(0.94, 0.62, 0.18)),
-        ("Teo Marsh", "Eclaireur", Color::srgb(0.25, 0.62, 0.94)),
-        ("Iris Kalo", "Botaniste", Color::srgb(0.38, 0.82, 0.44)),
-        ("Dr. Senn", "Medecin", Color::srgb(0.88, 0.32, 0.38)),
-    ];
-    use Interest::{Dislikes, Incapable, Likes, Neutral};
-    use Priority::{High, Low, Never, Normal};
-    // Niveaux et goûts : Construction, Extraction, Botanique, Medecine, Combat, Science, Cuisine
-    // Priorités : Soigner, Construire, Reparer, Cuisiner, Chasser, Cultiver, Extraire, Etudier
-    let profiles: [(Skills, &'static [Trait], [Priority; 8]); 4] = [
-        (
-            Skills::new([7, 4, 2, 2, 3, 4, 2], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral, Neutral]),
-            &[Trait::MasterBuilder, Trait::Tireless, Trait::BigEater],
-            [Low, High, High, Low, Low, Never, Normal, Low],
-        ),
-        (
-            Skills::new([3, 6, 3, 0, 7, 1, 5], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes, Likes]),
-            &[Trait::Scavenger, Trait::SharpEye, Trait::HeavySleeper],
-            [Never, Normal, Normal, High, High, Normal, High, Never],
-        ),
-        (
-            Skills::new([2, 3, 8, 4, 2, 5, 4], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral, Neutral]),
-            &[Trait::GreenThumb, Trait::Frugal, Trait::Fragile],
-            [Normal, Low, Never, Normal, Never, High, Low, Normal],
-        ),
-        (
-            Skills::new([2, 2, 4, 8, 3, 6, 1], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes, Dislikes]),
-            &[Trait::Surgeon, Trait::Optimist, Trait::Pacifist],
-            [High, Normal, Low, Never, Never, Normal, Never, High],
-        ),
-    ];
+    for (i, profile) in profiles().into_iter().take(STARTING_CREW).enumerate() {
+        let a = i as f32 * 1.57;
+        let pos = ground_pos(a.cos() * 3.5, a.sin() * 3.5 - 2.5, 0.0);
+        spawn_colonist(&mut commands, &mut meshes, &mut materials, &shared, profile, i, pos);
+    }
+}
+
+pub fn spawn_colonist(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    shared: &SharedMaterials,
+    profile: Profile,
+    face: usize,
+    pos: Vec3,
+) -> Entity {
     let head_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.92, 0.88, 0.82),
         perceptual_roughness: 0.4,
@@ -340,49 +446,46 @@ fn spawn_colonists(
         unlit: true,
         ..default()
     });
+    let suit = materials.add(StandardMaterial {
+        base_color: profile.suit,
+        perceptual_roughness: 0.6,
+        ..default()
+    });
+    let c_ent = commands
+        .spawn((
+            Colonist {
+                walk_phase: face as f32,
+                skills: profile.skills,
+                traits: profile.traits,
+                priorities: Priorities(profile.priorities),
+                face,
+                ..Colonist::new(profile.name, profile.role, pos)
+            },
+            Transform::from_translation(pos),
+            Visibility::default(),
+        ))
+        .id();
 
-    for (i, ((name, role, col), (skills, traits, priorities))) in crew.iter().zip(profiles).enumerate() {
-        let a = i as f32 * 1.57;
-        let pos = ground_pos(a.cos() * 3.5, a.sin() * 3.5 - 2.5, 0.0);
-        let suit = materials.add(StandardMaterial {
-            base_color: *col,
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-        let c_ent = commands
-            .spawn((
-                Colonist {
-                    walk_phase: i as f32,
-                    skills,
-                    traits,
-                    priorities: Priorities(priorities),
-                    ..Colonist::new(name, role, pos)
-                },
-                Transform::from_translation(pos),
-                Visibility::default(),
-            ))
-            .id();
-
-        commands.entity(c_ent).with_children(|p| {
-            // Anneau de sélection 3D lumineux au pied du colon
-            p.spawn((
-                ColonistRing(c_ent),
-                Mesh3d(meshes.add(Torus::new(0.55, 0.68))),
-                MeshMaterial3d(ring_mat.clone()),
-                Transform::from_xyz(0.0, 0.08, 0.0),
-                Visibility::Hidden,
-            ));
-            // Jambes + Torse + Épaulières + Bras + Casque + Visière lumineuse + Sac à dos
-            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(-0.14, 0.31, 0.0)));
-            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.14, 0.31, 0.0)));
-            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.48, 0.62, 0.30))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.0, 0.92, 0.0)));
-            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(-0.31, 0.90, 0.05)));
-            p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.31, 0.90, 0.05)));
-            p.spawn((Mesh3d(meshes.add(Sphere::new(0.24))), MeshMaterial3d(head_mat.clone()), Transform::from_xyz(0.0, 1.48, 0.0)));
-            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.32, 0.11, 0.10))), MeshMaterial3d(shared.crystal.clone()), Transform::from_xyz(0.0, 1.50, 0.19)));
-            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.42, 0.22))), MeshMaterial3d(shared.scrap.clone()), Transform::from_xyz(0.0, 0.96, -0.24)));
-        });
-    }
+    commands.entity(c_ent).with_children(|p| {
+        // Anneau de sélection 3D lumineux au pied du colon
+        p.spawn((
+            ColonistRing(c_ent),
+            Mesh3d(meshes.add(Torus::new(0.55, 0.68))),
+            MeshMaterial3d(ring_mat.clone()),
+            Transform::from_xyz(0.0, 0.08, 0.0),
+            Visibility::Hidden,
+        ));
+        // Jambes + Torse + Épaulières + Bras + Casque + Visière lumineuse + Sac à dos
+        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(-0.14, 0.31, 0.0)));
+        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.10, 0.62))), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.14, 0.31, 0.0)));
+        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.48, 0.62, 0.30))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.0, 0.92, 0.0)));
+        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(-0.31, 0.90, 0.05)));
+        p.spawn((Mesh3d(meshes.add(Cylinder::new(0.08, 0.50))), MeshMaterial3d(suit.clone()), Transform::from_xyz(0.31, 0.90, 0.05)));
+        p.spawn((Mesh3d(meshes.add(Sphere::new(0.24))), MeshMaterial3d(head_mat.clone()), Transform::from_xyz(0.0, 1.48, 0.0)));
+        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.32, 0.11, 0.10))), MeshMaterial3d(shared.crystal.clone()), Transform::from_xyz(0.0, 1.50, 0.19)));
+        p.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.42, 0.22))), MeshMaterial3d(shared.scrap.clone()), Transform::from_xyz(0.0, 0.96, -0.24)));
+    });
+    c_ent
 }
 
 fn update_selection_rings(
@@ -391,7 +494,7 @@ fn update_selection_rings(
 ) {
     for (ring, mut vis) in &mut rings {
         let is_sel = sel.selected == Some(SelectedKind::Colonist(ring.0));
-        *vis = if is_sel { Visibility::Visible } else { Visibility::Hidden };
+        *vis = if is_sel { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 
@@ -466,6 +569,26 @@ fn update_colonists(
                 tr.rotate_local_x(-std::f32::consts::FRAC_PI_2);
                 tr.translation.y += 0.25;
                 state.log(format!("{} est mort(e). Le moral de l'equipage s'effondre.", c.name));
+            }
+            continue;
+        }
+
+        // Voyageurs : hors de la carte, ils vivent sur leurs provisions
+        let stage = match c.away {
+            Away::Here => None,
+            Away::Leaving(goal) => Some(("S'en va", goal, Away::Gone)),
+            Away::Returning => Some(("Rentre", c.post, Away::Here)),
+            Away::Gone => {
+                c.status = "En voyage";
+                continue;
+            }
+        };
+        if let Some((status, goal, next)) = stage {
+            c.status = status;
+            c.progress = 0.0;
+            move_toward(&mut tr, goal, 4.2 * dt, &mut c.walk_phase);
+            if goal.with_y(0.0).distance(tr.translation.with_y(0.0)) < 1.5 {
+                c.away = next;
             }
             continue;
         }
@@ -1006,7 +1129,7 @@ fn separate_colonists(time: Res<Time>, state: Res<ColonyState>, mut q: Query<(&C
     let step = (time.delta_secs() * state.speed * 2.0).min(0.2);
     let mut pairs = q.iter_combinations_mut();
     while let Some([(ca, mut a), (cb, mut b)]) = pairs.fetch_next() {
-        if !ca.is_alive() || !cb.is_alive() { continue; }
+        if !ca.is_present() || !cb.is_present() { continue; }
         let gap = (a.translation - b.translation).with_y(0.0);
         let dist = gap.length();
         if dist >= 1.0 { continue; }
@@ -1046,7 +1169,7 @@ fn colonist_combat(
     if dt <= 0.0 { return; }
 
     for (mut c, ctr) in &mut colonists {
-        if c.health <= 0.0 { continue; }
+        if !c.is_present() { continue; }
         c.fire_cd = (c.fire_cd - dt).max(0.0);
         if c.fire_cd > 0.0 { continue; }
         let range = c.attack_range();

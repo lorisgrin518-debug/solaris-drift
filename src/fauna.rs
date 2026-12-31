@@ -332,7 +332,7 @@ fn update_hostiles(
         if h.attack_cd <= 0.0 {
             if let Some((mut col, ctr)) = colonists
                 .iter_mut()
-                .find(|(c, ctr)| c.health > 0.0 && ctr.translation.distance(tr.translation) < 4.2)
+                .find(|(c, ctr)| c.is_present() && ctr.translation.distance(tr.translation) < 4.2)
             {
                 let dmg = h.dmg * col.armor.dmg_mult() * col.mods().damage_taken;
                 col.health = (col.health - dmg).max(0.0);

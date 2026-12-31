@@ -13,6 +13,7 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Recherche** : les espèces portent un nom provisoire jusqu'à leur étude au **Bureau de recherche** (échantillon à cueillir, apprivoiser ou abattre), qui révèle leur nom et leur usage ; la Science gagnée paie 4 projets d'amélioration.
 - **Champs, chasse & cuisine** : semez dans un **Champ** le cactus et les plantes étudiées, marquez un animal à chasser (clic droit), et variez les 4 plats : remanger la même chose réconforte moitié moins.
 - **Bonheur & crises** : le moral suit des causes visibles (chambre privée, repas à table, loisirs, plats variés, travail aimé ou détesté, deuil...) dans l'onglet **Bonheur** ; trop bas trop longtemps, un colon craque à sa façon.
+- **Expéditions & survivants** : le bouton **Expédition** envoie 1 à 3 colons hors de la carte (épave, canyon, oasis, ruines) ; répondre aux signaux de détresse agrandit l'équipage, jusqu'à 8 colons.
 - **Bâtiments dynamiques multi-pièces** : 19 bâtiments constructibles avec aperçu fantôme 3D, dégâts localisés, inclinaison structurelle, éjection de débris physiques, perte d'efficacité, effondrement en ruines et auto-réparation.
 - **Survie** : la faim et la soif à zéro font perdre de la santé, le moral règle la vitesse de travail, et les colons épuisés vont dormir à l'abri.
 - **Énergie & stockage** : les batteries se chargent le jour et alimentent la base la nuit ; chaque dépôt augmente le stock maximal ; les ruines se déblaient contre 30 % des matériaux.

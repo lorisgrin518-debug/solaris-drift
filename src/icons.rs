@@ -96,6 +96,7 @@ pub enum Icon {
     Hammer,
     Siren,
     Crew,
+    Compass,
 }
 
 const ORANGE: Rgb = (236, 128, 52);
@@ -200,6 +201,12 @@ fn icon_shapes(icon: Icon) -> Vec<(Shape, Rgb)> {
             (Circle((0.38, 0.34), 0.17), ORANGE),
             (Poly(vec![(0.06, 0.90), (0.12, 0.62), (0.38, 0.54), (0.64, 0.62), (0.70, 0.90)]), ORANGE),
         ],
+        Icon::Compass => vec![
+            (Circle((0.5, 0.5), 0.40), ORANGE),
+            (Circle((0.5, 0.5), 0.31), (48, 32, 24)),
+            (Poly(vec![(0.72, 0.26), (0.57, 0.57), (0.43, 0.43)]), (244, 232, 214)),
+            (Poly(vec![(0.28, 0.74), (0.43, 0.43), (0.57, 0.57)]), (212, 72, 52)),
+        ],
         Icon::Siren => vec![
             (Circle((0.5, 0.52), 0.26), (255, 224, 214)),
             (Poly(vec![(0.18, 0.62), (0.82, 0.62), (0.82, 0.84), (0.18, 0.84)]), (255, 224, 214)),
@@ -219,12 +226,16 @@ struct Face {
     beard: bool,
 }
 
-/// Portraits dans l'ordre de création de l'équipage : Ayla, Teo, Iris, Dr. Senn.
-const FACES: [Face; 4] = [
+/// Portraits dans l'ordre de `colonists::profiles`.
+const FACES: [Face; 8] = [
     Face { background: (70, 62, 66), suit: (240, 158, 46), skin: (188, 132, 96), hair: (44, 28, 24), long_hair: true, beard: false },
     Face { background: (54, 66, 80), suit: (64, 158, 240), skin: (226, 178, 142), hair: (120, 74, 40), long_hair: false, beard: true },
     Face { background: (56, 70, 60), suit: (97, 209, 112), skin: (240, 200, 170), hair: (190, 84, 44), long_hair: true, beard: false },
     Face { background: (74, 58, 62), suit: (224, 82, 97), skin: (134, 92, 68), hair: (196, 194, 192), long_hair: false, beard: false },
+    Face { background: (64, 56, 78), suit: (168, 118, 226), skin: (206, 152, 116), hair: (36, 34, 44), long_hair: true, beard: false },
+    Face { background: (50, 70, 72), suit: (52, 188, 184), skin: (112, 76, 56), hair: (30, 26, 26), long_hair: false, beard: true },
+    Face { background: (76, 70, 50), suit: (232, 216, 92), skin: (232, 188, 154), hair: (224, 190, 116), long_hair: true, beard: false },
+    Face { background: (62, 64, 70), suit: (214, 218, 230), skin: (222, 172, 134), hair: (92, 58, 40), long_hair: false, beard: false },
 ];
 
 fn portrait_shapes(f: &Face) -> Vec<(Shape, Rgb)> {
@@ -273,7 +284,7 @@ impl FromWorld for Icons {
         use Icon::*;
         let mut images = world.resource_mut::<Assets<Image>>();
         let all = [
-            Scrap, Stone, Crystal, Water, Food, Meat, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew,
+            Scrap, Stone, Crystal, Water, Food, Meat, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew, Compass,
         ];
         Self {
             icons: all.into_iter().map(|i| (i, images.add(rasterize(64, &icon_shapes(i))))).collect(),

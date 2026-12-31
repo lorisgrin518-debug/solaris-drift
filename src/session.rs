@@ -86,6 +86,7 @@ mod tests {
     use crate::atmosphere::AtmospherePlugin;
     use crate::buildings::BuildingsPlugin;
     use crate::colonists::ColonistsPlugin;
+    use crate::expedition::{launch, Destination, ExpeditionPlugin};
     use crate::fauna::FaunaPlugin;
     use crate::food::{FoodPlugin, Pantry};
     use crate::outcome::{Outcome, OutcomePlugin};
@@ -109,7 +110,7 @@ mod tests {
             .add_event::<DamageBuildingEvent>()
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
-            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin));
+            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin));
         app.update();
         app
     }
@@ -396,6 +397,60 @@ mod tests {
         let st = world.resource::<ColonyState>();
         assert!(st.food > 40.0 && st.food < 199.0 && st.pantry.total() > 0 && st.water > 20.0);
         assert!(world.query::<&Colonist>().iter(world).all(|c| c.health > 90.0));
+    }
+
+    /// Envoie ces colons en expédition.
+    fn send(app: &mut App, dest: Destination, names: &'static [&'static str]) {
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .run_system_once(move |mut state: ResMut<ColonyState>, mut q: Query<(Entity, &mut Colonist)>| {
+                let team: Vec<Entity> = q.iter().filter(|(_, c)| names.contains(&c.name)).map(|(e, _)| e).collect();
+                launch(&mut state, &mut q, dest, &team).expect("depart refuse");
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_expedition_leaves_the_map_and_brings_loot_home() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        send(&mut app, Destination::Ruins, &["Dr. Senn", "Teo Marsh"]);
+        run_hours(&mut app, 8.0);
+        for name in ["Dr. Senn", "Teo Marsh"] {
+            let c = crew_member(app.world_mut(), name);
+            assert!(c.is_alive() && !c.is_present(), "{name} {}", c.status);
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<(&Colonist, &Visibility)>().iter(world).filter(|(_, v)| **v == Visibility::Hidden).count(), 2);
+        assert_eq!(world.resource::<ColonyState>().science, 0.0);
+
+        run_hours(&mut app, 13.0);
+        let world = app.world_mut();
+        let state = world.resource::<ColonyState>();
+        println!("EXPEDITION {:?}", state.expeditions.report);
+        assert!(state.science >= 40.0 && state.expeditions.trip.is_none());
+        assert!(!state.expeditions.is_ready(Destination::Ruins), "le site doit se reposer");
+        assert!(crew_member(world, "Dr. Senn").is_present());
+        assert!(crew_member(world, "Dr. Senn").causes().iter().any(|(l, _)| *l == "Retour d'expedition"));
+    }
+
+    #[test]
+    fn answering_a_distress_signal_brings_a_new_colonist() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        run_hours(&mut app, 31.0);
+        assert!(app.world().resource::<ColonyState>().expeditions.is_ready(Destination::Signal));
+        send(&mut app, Destination::Signal, &["Teo Marsh"]);
+        run_hours(&mut app, 16.0);
+        assert_eq!(count::<Colonist>(&mut app), 5);
+        let mira = crew_member(app.world_mut(), "Mira Solen");
+        assert!(mira.is_present() && mira.away == crate::colonists::Away::Here, "{}", mira.status);
+
+        // Une nouvelle partie repart à quatre
+        go_to(&mut app, AppScreen::MainMenu);
+        app.world_mut().resource_mut::<GameSession>().reset_requested = true;
+        go_to(&mut app, AppScreen::Playing);
+        assert_eq!(count::<Colonist>(&mut app), 4);
     }
 
     #[test]

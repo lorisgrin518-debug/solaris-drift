@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
 use crate::buildings::{spawn_building, Building};
-use crate::colonists::{Colonist, ColonistOrder};
+use crate::colonists::{Away, Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
 use crate::state::{
     ground_pos, height_at, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
@@ -262,7 +262,7 @@ fn handle_world_clicks(
             return;
         }
 
-        if let Some((e, _, _)) = colonists.iter().filter(|(_, _, t)| t.translation.distance(hit) < 2.6).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
+        if let Some((e, _, _)) = colonists.iter().filter(|(_, c, t)| c.is_present() && t.translation.distance(hit) < 2.6).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Colonist(e));
         } else if let Some((e, _)) = buildings.iter().filter(|(_, t)| t.translation.distance(hit) < 3.6).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Building(e));
@@ -289,6 +289,10 @@ fn handle_world_clicks(
             if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
                 if !col.is_alive() {
                     state.log(format!("{} est decede(e) et ne peut plus recevoir d'ordre.", col.name));
+                    return;
+                }
+                if col.away != Away::Here {
+                    state.log(format!("{} est en expedition.", col.name));
                     return;
                 }
                 vfx_ev.send(SpawnVfxEvent::MovePing { pos: hit });

@@ -22,7 +22,7 @@ impl Plugin for CrewPanelPlugin {
 }
 
 #[derive(Component)]
-struct CrewPanelRoot(CrewTab);
+struct CrewPanelRoot(CrewTab, usize);
 #[derive(Component)]
 struct TabBtn(CrewTab);
 #[derive(Component)]
@@ -61,9 +61,9 @@ fn sync_crew_panel(
     colonists: Query<(Entity, &Colonist)>,
 ) {
     let open = sel.crew_open && *screen.get() == AppScreen::Playing;
-    let tab = sel.crew_tab;
+    let (tab, count) = (sel.crew_tab, colonists.iter().count());
     for (e, root) in &existing {
-        if open && root.0 == tab {
+        if open && (root.0, root.1) == (tab, count) {
             return;
         }
         commands.entity(e).despawn_recursive();
@@ -74,11 +74,11 @@ fn sync_crew_panel(
     let width = match tab {
         CrewTab::Priorities => NAME_W + (CELL_W + 6.0) * Job::ALL.len() as f32 + 32.0,
         CrewTab::Schedule => PANEL_WIDTH,
-        CrewTab::Mood => panel_width(colonists.iter().count()),
+        CrewTab::Mood => panel_width(count),
     };
     commands
         .spawn((
-            CrewPanelRoot(tab),
+            CrewPanelRoot(tab, count),
             CrewUi,
             Interaction::default(),
             FocusPolicy::Block,
