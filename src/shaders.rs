@@ -5,6 +5,7 @@ use bevy::render::mesh::Indices;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderRef, ShaderType, TextureDimension, TextureFormat};
 
+use crate::awakening::{clear_sky, oasis_growth};
 use crate::state::{ColonyState, Weather};
 
 pub struct ShadersPlugin;
@@ -118,12 +119,13 @@ fn update_shader_uniforms(
     let flare_k = if state.weather == Weather::Flare { 1.0 } else { 0.0 };
     let sun_dir = Vec3::new(ang.cos() * 0.85, ang.sin().max(-0.15), 0.35).normalize();
 
+    let awake = clear_sky(state.life);
     let top = Vec3::new(0.02, 0.03, 0.09)
-        .lerp(Vec3::new(0.16, 0.38, 0.62), day_k)
+        .lerp(Vec3::new(0.16, 0.38, 0.62).lerp(Vec3::new(0.12, 0.40, 0.78), awake), day_k)
         .lerp(Vec3::new(0.18, 0.12, 0.28), dusk * 0.65)
         .lerp(Vec3::new(0.52, 0.32, 0.18), storm_k);
     let horizon = Vec3::new(0.08, 0.09, 0.18)
-        .lerp(Vec3::new(0.95, 0.72, 0.50), day_k)
+        .lerp(Vec3::new(0.95, 0.72, 0.50).lerp(Vec3::new(0.62, 0.80, 0.92), awake), day_k)
         .lerp(Vec3::new(0.92, 0.42, 0.26), dusk * 0.8)
         .lerp(Vec3::new(0.76, 0.50, 0.28), storm_k);
 
@@ -135,6 +137,7 @@ fn update_shader_uniforms(
     }
     for (_, m) in water_mats.iter_mut() {
         m.uniforms.time = t;
+        m.uniforms.center.w = oasis_growth(state.life);
         m.uniforms.sun_dir = sun_dir.extend(0.0);
         m.uniforms.sky_color = horizon.lerp(top, 0.5).extend(1.0);
     }

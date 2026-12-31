@@ -118,7 +118,8 @@ mod tests {
             .add_event::<DamageBuildingEvent>()
             .add_event::<TriggerRaidEvent>()
             .add_event::<SpawnVfxEvent>()
-            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin));
+            .add_plugins((SessionPlugin, OutcomePlugin, AtmospherePlugin, WorldPlugin, BuildingsPlugin, ColonistsPlugin, FaunaPlugin, FoodPlugin, ExpeditionPlugin, SavePlugin))
+            .add_plugins(crate::awakening::AwakeningPlugin);
         app.update();
         app
     }
@@ -564,6 +565,39 @@ mod tests {
     }
 
     #[test]
+    fn the_desert_turns_green_and_a_new_game_brings_the_sand_back() {
+        use crate::awakening::{Ground, Sprout};
+        use bevy::render::mesh::VertexAttributeValues;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let look = |app: &mut App| {
+            let world = app.world_mut();
+            let plants = world.query_filtered::<&Visibility, With<Sprout>>().iter(world).filter(|v| **v != Visibility::Hidden).count();
+            let handle = world.query_filtered::<&Mesh3d, With<Ground>>().single(world).0.clone();
+            let mesh = world.resource::<Assets<Mesh>>().get(&handle).unwrap();
+            let Some(VertexAttributeValues::Float32x4(c)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!() };
+            (plants, c.iter().filter(|c| c[1] > c[0]).count() as f32 / c.len() as f32)
+        };
+        assert_eq!(look(&mut app), (0, 0.0));
+        let mut before = (0, 0.0);
+        for (life, news) in [(25.0, "eveille"), (50.0, "respire"), (75.0, "refleurit"), (100.0, "vivante")] {
+            app.world_mut().resource_mut::<ColonyState>().life = life;
+            app.update();
+            app.update();
+            let now = look(&mut app);
+            assert!(now.0 > before.0 && now.1 > before.1, "{life} : {before:?} {now:?}");
+            assert!(app.world().resource::<ColonyState>().logs.iter().any(|l| l.contains(news)), "{news}");
+            before = now;
+        }
+        assert!(before.0 > 1000 && before.1 > 0.4, "{before:?}");
+        go_to(&mut app, AppScreen::MainMenu);
+        app.world_mut().resource_mut::<GameSession>().reset_requested = true;
+        go_to(&mut app, AppScreen::Playing);
+        app.update();
+        assert_eq!(look(&mut app), (0, 0.0));
+    }
+
+    #[test]
     fn a_save_from_before_the_new_models_still_opens() {
         use crate::buildings::{BuildStatus, BuildingPart};
         use crate::state::BuildingType;
@@ -582,6 +616,10 @@ mod tests {
         let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         for b in old["buildings"].as_array_mut().unwrap() {
             b["parts"].as_array_mut().unwrap().truncate(3);
+        }
+        // Et d'avant le Réveil
+        for key in ["life", "life_rate", "life_stage"] {
+            assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();
 
@@ -633,7 +671,7 @@ mod tests {
         let solar = world.query::<(Entity, &Building)>().iter(world).find(|(_, b)| b.kind == BuildingType::Solar).unwrap().0;
         world.send_event(DamageBuildingEvent { target: solar, amount: 500.0, from: Vec3::ZERO });
         world.send_event(TriggerRaidEvent { size: 3, label: "TEST".into() });
-        run_hours(&mut app, 3.0);
+        run_hours(&mut app, 0.5);
         app.world_mut().resource_mut::<ActiveDilemma>().current = Some(DILEMMAS[2].clone());
         go_to(&mut app, AppScreen::Paused);
         let before = saved_json(&path);

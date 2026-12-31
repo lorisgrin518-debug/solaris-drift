@@ -318,10 +318,10 @@ mod tests {
                 assert!(l.nests.iter().all(|n| n.distance(*m) > 20.0), "carte {i}");
                 assert!(l.mesas.iter().all(|s| s.pos.distance(*m) > s.radius), "carte {i}");
             }
-            // L'eau (0,36 au-dessus du fond) reste dans sa cuvette
+            // L'eau (0,36 au-dessus du fond, 0,82 au bout du Réveil) reste dans sa cuvette
             for a in 0..12 {
-                let shore = l.relief.oasis + Vec2::from_angle(a as f32 / 12.0 * TAU) * 8.5;
-                assert!(l.relief.height(shore) > l.relief.height(l.relief.oasis) + 0.36, "carte {i}");
+                let shore = l.relief.oasis + Vec2::from_angle(a as f32 / 12.0 * TAU) * 7.98;
+                assert!(l.relief.height(shore) > l.relief.height(l.relief.oasis) + 0.82, "carte {i}");
             }
         }
     }

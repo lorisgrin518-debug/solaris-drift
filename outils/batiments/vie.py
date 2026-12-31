@@ -176,6 +176,30 @@ def halo():
 def sprout():
     """Jeune cactus des champs, leger car il y en a douze par parcelle."""
     b=Building(); b.piece(core=True); ribbed(b,[(0,-.05,0),(.01,.35,0),(0,.62,0),(0,.84,0)],.15,7,7); ribbed(b,[(.06,.34,0),(.20,.36,0),(.26,.48,0),(.26,.66,0)],.075,5,6,spines=False); flower(b,(0,.84,0),.08); return b
-VIE=dict(Palmier1=palm(0),Palmier2=palm(1),Herbe1=grass(0),Herbe2=grass(1),Herbe3=grass(2),Herbe4=grass(3),Nid=nest,Monolithe=monolith,Anneau=halo,Pousse=sprout,
+def meadow():
+    """Plaque d'herbe basse et large, pour couvrir le sol du Reveil."""
+    b=Building(); b.piece(core=True); bm=bmesh.new()
+    for i in range(34):
+        a=i*2.39996; q=.62*math.sqrt((i+.5)/34); p=V((math.cos(a)*q,0,math.sin(a)*q)); t=a+R.uniform(-1.2,1.2); d=V((math.cos(t),0,math.sin(t))); h=R.uniform(.16,.34)*(1.25-q); o=R.uniform(.05,.16); w=R.uniform(.018,.028); ribbon(bm,[p,p+d*o*.4+V((0,h*.65,0)),p+d*o+V((0,h,0))],[w,w*.8,0],V((-d.z,0,d.x)))
+    b.add(bm,M.Identity(4),'feuille',lambda p:mix((.20,.36,.13),(.58,.76,.30),p.y/.26),nor=up(k=.5),jit=.03); return b
+def flowers(v):
+    def f():
+        b=meadow(); c0,c1,n=(((.62,.36,.86),(.94,.84,1.0),6),((.98,.66,.18),(1.0,.90,.46),7))[v]
+        for i in range(8):
+            a=i*2.4+.5; q=.10+.42*(i/8)**.6; h=R.uniform(.30,.50); c=V((math.cos(a)*q,h,math.sin(a)*q)); b.tube([(c.x*.8,0,c.z*.8),tuple(c)],.007,'feuille',(.36,.54,.24),seg=3,smooth=False); s=R.uniform(.055,.080); bm=bmesh.new(); t=R.random()*6
+            for k in range(n): e=t+k*TAU/n; d=V((math.cos(e),0,math.sin(e))); ribbon(bm,[c,c+d*s*.6+V((0,s*.25,0)),c+d*s*1.15+V((0,s*.18,0))],[s*.12,s*.36,0],V((-d.z,0,d.x)))
+            b.add(bm,M.Identity(4),'feuille',lambda p,c=c,s=s:mix(c0,c1,(p-c).length/s),nor=lambda p:V((0,1,0)),jit=.06); b.ball((s*.24,s*.20,s*.24),at(c.x,c.y+s*.10,c.z),'feuille',(1.0,.84,.30) if v==0 else (.62,.34,.14),sub=1)
+        return b
+    return f
+def shrub():
+    """Buisson sans baies, pour ne pas le confondre avec le buisson-braise qui se recolte."""
+    b=Building(); b.piece(core=True)
+    for x,y,z,r in((0,.38,0,.44),(.42,.26,.16,.30),(-.30,.24,.30,.28)):
+        c=V((x,y,z)); b.ball((r*.78,r*.66,r*.78),at(*c),'feuille',(.16,.30,.16),sub=2,wob=.25); g=[bmesh.new(),bmesh.new()]; n=int(120*r/.44)
+        for k in range(n):
+            y0=1-1.5*(k+.5)/n; q=math.sqrt(1-y0*y0); a=k*2.39996; o=V((q*math.cos(a),y0*.84,q*math.sin(a))); p=c+o*r*R.uniform(.72,1.0); d=(o*.9+V((R.uniform(-.5,.5),.35,R.uniform(-.5,.5)))).normalized(); l=R.uniform(.12,.18); t=o.cross(d); t=t if t.length>.05 else V((1,0,0)); ribbon(g[k%2],[p,p+d*l*.5,p+d*l],[.014,.034,0],t)
+        for bm,(c0,c1) in zip(g,(((.20,.38,.20),(.44,.66,.36)),((.26,.44,.20),(.62,.78,.42)))): b.add(bm,M.Identity(4),'feuille',lambda p,c=c,r=r,c0=c0,c1=c1:mix(c0,c1,((p-c).length/r-.6)*2+.5*(p.y-c.y)/r),nor=lambda p,c=c:(p-c)+V((0,.25,0)))
+    return b
+VIE=dict(Prairie1=meadow,Fleurs1=flowers(0),Fleurs2=flowers(1),Buisson1=shrub,Palmier1=palm(0),Palmier2=palm(1),Herbe1=grass(0),Herbe2=grass(1),Herbe3=grass(2),Herbe4=grass(3),Nid=nest,Monolithe=monolith,Anneau=halo,Pousse=sprout,
     **{f'{n}{i+1}':g(i) for n,g in(('Cristal',crystal),('Courge',gourd),('Aloes',aloe),('Lys',lily),('Braise',ember)) for i in range(3)})
 if __name__=='__main__': fabrique(VIE)

@@ -57,12 +57,15 @@ struct SelectionPanel;
 struct LogStrip(usize);
 
 /// Chaque texte dynamique de l'interface.
+const LIFE: Color = Color::srgb(0.56, 0.86, 0.42);
+
 #[derive(Component, Clone, Copy, PartialEq)]
 enum HudText {
     Clock,
     Weather,
     Power,
     Resonance,
+    Life,
     Objective,
     Hint,
     Resource(Icon),
@@ -241,7 +244,10 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                     ..default()
                 }))
                 .with_children(|row| {
-                    row.spawn((HudText::Resonance, text("", 12.5, CYAN)));
+                    row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|lines| {
+                        lines.spawn((HudText::Resonance, text("", 12.5, CYAN)));
+                        lines.spawn((HudText::Life, text("", 12.5, LIFE)));
+                    });
                     row.spawn((
                         Button,
                         HudBtn::Menu,
@@ -664,6 +670,10 @@ fn update_hud_text(
             HudText::Resonance => {
                 let c = if state.resonance > 60.0 { Color::srgb(0.98, 0.42, 0.28) } else { CYAN };
                 (format!("Resonance {:.0}%   Monolithes {}/3", state.resonance, state.monoliths_active), c)
+            }
+            HudText::Life => {
+                let c = if state.life_rate < 0.0 { TEXT_GOLD } else { LIFE };
+                (format!("Vie {:.0}%   {:+.1} par jour", state.life.floor(), state.life_rate * 24.0), c)
             }
             HudText::Objective => (state.current_objective(), TEXT_GOLD),
             HudText::Hint => {

@@ -36,7 +36,7 @@ const LISTS: [(BuildingType, &str, &str); 20] = [
     (BuildingType::Table, "table", include_str!("../assets/batiments/Table.json")),
     (BuildingType::Leisure, "leisure", include_str!("../assets/batiments/Leisure.json")),
 ];
-const DECOR: [(&str, &str); 39] = [
+const DECOR: [(&str, &str); 43] = [
     ("epave", include_str!("../assets/decor/Epave.json")),
     ("mesa1", include_str!("../assets/decor/Mesa1.json")),
     ("mesa2", include_str!("../assets/decor/Mesa2.json")),
@@ -76,6 +76,10 @@ const DECOR: [(&str, &str); 39] = [
     ("monolithe", include_str!("../assets/decor/Monolithe.json")),
     ("anneau", include_str!("../assets/decor/Anneau.json")),
     ("pousse", include_str!("../assets/decor/Pousse.json")),
+    ("prairie1", include_str!("../assets/decor/Prairie1.json")),
+    ("fleurs1", include_str!("../assets/decor/Fleurs1.json")),
+    ("fleurs2", include_str!("../assets/decor/Fleurs2.json")),
+    ("buisson1", include_str!("../assets/decor/Buisson1.json")),
 ];
 /// Matières unies, teintées par les couleurs du modèle : (nom, lueur propre, rugosité, visible des deux côtés).
 const PLAIN: [(&str, [f32; 3], f32, bool); 5] = [

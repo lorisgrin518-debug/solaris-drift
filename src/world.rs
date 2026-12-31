@@ -6,12 +6,13 @@ use rand::{Rng, SeedableRng};
 use rand::rngs::StdRng;
 
 use crate::shaders::{generate_sand_normal_image, OasisWaterMaterial, WaterUniforms};
+use crate::awakening::{oasis_growth, plant_sprouts, DryTuft, Ground};
 use crate::buildings::Building;
 use crate::map::{set_relief, MapCode, MapLayout};
 use crate::research::{Research, Species};
 use crate::session::NewGameSet;
 use crate::models::BuildingModels;
-use crate::state::{ground_pos, height_at, AppScreen, MAP_HALF};
+use crate::state::{ground_pos, height_at, AppScreen, ColonyState, MAP_HALF};
 
 pub struct WorldPlugin;
 
@@ -125,11 +126,11 @@ pub struct Monolith {
 
 /// Relief, eau, épave, mesas et végétation : reconstruits quand la carte change.
 #[derive(Component)]
-struct Scenery;
+pub struct Scenery;
 
 /// Herbe et cailloux, masqués là où un bâtiment est posé.
 #[derive(Component)]
-struct GroundDeco;
+pub struct GroundDeco;
 
 #[derive(Component)]
 pub struct MonolithRing;
@@ -288,9 +289,12 @@ fn spawn_scenery(
     let oasis = layout.relief.oasis;
 
     // 1. Terrain désertique PBR avec Normal Map tangente d'ondulations de dunes
+    let terrain = build_terrain_mesh(oasis);
+    let ground = Ground::new(&terrain, oasis).expect("terrain sans couleurs");
     commands.spawn((
         Scenery,
-        Mesh3d(meshes.add(build_terrain_mesh(oasis))),
+        ground,
+        Mesh3d(meshes.add(terrain)),
         MeshMaterial3d(shared.sand.clone()),
         Transform::default(),
     ));
@@ -389,8 +393,9 @@ fn spawn_scenery(
                 continue;
             }
             let set = if !grass { &pebbles } else if near_oasis { &green } else { &dry };
-            commands.spawn((
-                set[deco.gen_range(0..set.len())].clone(),
+            let pick = deco.gen_range(0..set.len());
+            let mut tuft = commands.spawn((
+                set[pick].clone(),
                 NotShadowCaster,
                 Scenery,
                 GroundDeco,
@@ -398,8 +403,12 @@ fn spawn_scenery(
                     .with_rotation(Quat::from_rotation_y(deco.gen_range(0.0..6.28)))
                     .with_scale(Vec3::splat(scale)),
             ));
+            if grass && !near_oasis {
+                tuft.insert(DryTuft { dry: dry[pick].clone(), green: green[pick].clone() });
+            }
         }
     }
+    plant_sprouts(&mut commands, &shared.models, &layout);
 }
 
 /// Contenu interactif de la carte, recréé à chaque nouvelle partie.
@@ -510,6 +519,7 @@ fn hide_deco_under_buildings(
 fn animate_world(
     time: Res<Time>,
     layout: Res<MapLayout>,
+    state: Res<ColonyState>,
     mut rings: Query<&mut Transform, With<MonolithRing>>,
     mut water: Query<&mut Transform, (With<OasisWater>, Without<MonolithRing>)>,
 ) {
@@ -517,7 +527,9 @@ fn animate_world(
     for mut tr in &mut rings {
         tr.rotate_y(time.delta_secs() * 0.9);
     }
+    let grown = oasis_growth(state.life);
     for mut w in &mut water {
-        w.translation.y = height_at(layout.relief.oasis.x, layout.relief.oasis.y) + 0.35 + (t * 2.0).sin() * 0.04;
+        w.scale = Vec3::new(1.0 + grown * 0.14, 1.0, 1.0 + grown * 0.14);
+        w.translation.y = height_at(layout.relief.oasis.x, layout.relief.oasis.y) + 0.35 + grown * 0.42 + (t * 2.0).sin() * 0.04;
     }
 }

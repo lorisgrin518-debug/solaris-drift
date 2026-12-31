@@ -21,7 +21,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Normales de vagues procédurales multi-fréquences
     let w1 = cos(wp.x * 1.45 + t * 2.2) * 0.11;
     let w2 = -sin(wp.z * 1.75 - t * 1.8) * 0.10;
-    let r = length(wp.xz - u.center.xz);
+    let r = length(wp.xz - u.center.xz) / (1.0 + u.center.w * 0.14); // center.w : croissance
     let ripple = cos(r * 2.4 - t * 2.8) * 0.05;
     let N = normalize(vec3<f32>(w1 + ripple, 1.0, w2 + ripple));
     let V = normalize(vec3<f32>(0.35, 0.82, 0.45));

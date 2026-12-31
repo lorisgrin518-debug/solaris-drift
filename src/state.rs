@@ -233,6 +233,13 @@ pub struct ColonyState {
     pub weather_timer: f32,
     pub temp_c: f32,
     pub resonance: f32,
+    /// Réveil de la planète, de 0 à 100, gain par heure et paliers déjà annoncés. Absents des premières sauvegardes.
+    #[serde(default)]
+    pub life: f32,
+    #[serde(default)]
+    pub life_rate: f32,
+    #[serde(default)]
+    pub life_stage: usize,
     pub alert: bool,
     pub scrap: f32,
     pub stone: f32,
@@ -276,6 +283,9 @@ impl Default for ColonyState {
             weather_timer: 95.0,
             temp_c: 26.0,
             resonance: 10.0,
+            life: 0.0,
+            life_rate: 0.0,
+            life_stage: 0,
             alert: false,
             scrap: 55.0,
             stone: 35.0,

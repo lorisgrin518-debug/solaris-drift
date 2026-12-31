@@ -1,5 +1,6 @@
 mod animals;
 mod atmosphere;
+mod awakening;
 mod buildings;
 mod camera;
 mod colonists;
@@ -105,5 +106,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
+        .add_plugins(awakening::AwakeningPlugin)
         .run();
 }

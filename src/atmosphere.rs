@@ -2,6 +2,7 @@ use bevy::pbr::{FogVolume, VolumetricLight};
 use bevy::prelude::*;
 use rand::Rng;
 
+use crate::awakening::clear_sky;
 use crate::state::{AppScreen, ColonyState, Weather};
 
 pub struct AtmospherePlugin;
@@ -52,6 +53,7 @@ fn update_atmosphere(
     mut ambient: ResMut<AmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<SunLight>>,
     mut fogs: Query<&mut DistanceFog>,
+    mut dust: Query<&mut FogVolume>,
 ) {
     let dt = if state.paused || *screen.get() != AppScreen::Playing { 0.0 } else { time.delta_secs() * state.speed };
     if dt > 0.0 {
@@ -92,7 +94,9 @@ fn update_atmosphere(
 
     // Couleur du ciel & brouillard atmosphérique
     let night_c = Vec3::new(0.05, 0.07, 0.14);
-    let day_c = Vec3::new(0.86, 0.66, 0.48);
+    // La poussière retombe et le ciel bleuit à mesure que Khepri se réveille
+    let awake = clear_sky(state.life);
+    let day_c = Vec3::new(0.86, 0.66, 0.48).lerp(Vec3::new(0.56, 0.74, 0.86), awake * 0.85);
     let dusk_c = Vec3::new(0.84, 0.40, 0.24);
     let storm_c = Vec3::new(0.72, 0.46, 0.26);
     let mut sky = night_c.lerp(day_c, day_k).lerp(dusk_c, dusk * 0.7);
@@ -114,6 +118,9 @@ fn update_atmosphere(
             .looking_at(Vec3::ZERO, Vec3::Y);
     }
 
+    for mut d in &mut dust {
+        d.density_factor = 0.012 * (1.0 - 0.8 * awake);
+    }
     for mut fog in &mut fogs {
         fog.color = col;
         fog.falloff = match state.weather {

@@ -98,6 +98,10 @@ impl Default for Field {
 }
 
 impl Field {
+    pub fn planted(&self) -> bool {
+        self.planted.is_some()
+    }
+
     pub fn ripe(&self) -> bool {
         self.planted.is_some() && self.growth >= 1.0
     }

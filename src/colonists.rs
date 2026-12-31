@@ -12,6 +12,7 @@ use crate::state::{
     ground_pos, height_at, AppScreen, ArmorKind, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind,
     Selection, SpawnVfxEvent, TriggerRaidEvent, WeaponKind,
 };
+use crate::awakening::WILD_PLANT_COST;
 use crate::world::{AlienNest, Monolith, NodeKind, ResourceNode};
 
 pub struct ColonistsPlugin;
@@ -1168,6 +1169,9 @@ fn node_job(kind: NodeKind) -> Job {
 
 /// Ce que rapporte une récolte de `take` unités ; `last` quand le gisement est épuisé.
 fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32, last: bool) {
+    if kind.is_plant() {
+        state.life = (state.life - take * WILD_PLANT_COST).max(0.0);
+    }
     // Tant que l'espèce n'est pas étudiée, on en rapporte surtout un échantillon
     let mut take = take;
     if let Some(species) = kind.species() {
@@ -1283,6 +1287,17 @@ mod tests {
 
     fn colonist() -> Colonist {
         Colonist::new("Test", "Test", Vec3::ZERO)
+    }
+
+    #[test]
+    fn tearing_out_wild_plants_weakens_the_planet() {
+        let (mut c, mut st) = (colonist(), ColonyState { life: 10.0, ..default() });
+        collect(&mut c, &mut st, NodeKind::Stone, 50.0, false);
+        assert_eq!(st.life, 10.0);
+        collect(&mut c, &mut st, NodeKind::Cactus, 50.0, false);
+        assert!((st.life - 9.4).abs() < 0.001, "{}", st.life);
+        collect(&mut c, &mut st, NodeKind::Gourd, 5000.0, false);
+        assert_eq!(st.life, 0.0);
     }
 
     #[test]
