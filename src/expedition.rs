@@ -232,8 +232,8 @@ pub fn unfit(c: &Colonist) -> Option<&'static str> {
         Some("En route")
     } else if c.mood.crisis().is_some() {
         Some("En crise")
-    } else if c.injured {
-        Some("Blesse")
+    } else if c.body.is_ill() {
+        Some("Blesse ou malade")
     } else if c.health < 40.0 {
         Some("Trop faible")
     } else {
@@ -329,7 +329,7 @@ fn advance_expeditions(
         if rng.gen_bool(odds.risk as f64) {
             let damage = rng.gen_range(30.0..55.0) * c.armor.dmg_mult() * c.mods().damage_taken;
             c.health = (c.health - damage).max(10.0);
-            c.injured = true;
+            c.body.catch(crate::health::Ailment::Wound);
             hurt.push(c.name);
         }
         c.come_back(dest.hours());

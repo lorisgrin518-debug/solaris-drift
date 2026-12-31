@@ -144,7 +144,7 @@ impl BuildingType {
             Self::Absorber => "Etouffe le bruit du camp, qui attire les attaques (5W)",
             Self::Farm => "Produit 1 ration toutes les 2 heures, sans travail",
             Self::Kitchen => "Un colon y cuisine les plats demandes dans Fabriquer (3W)",
-            Self::Medbay => "Soigne les colons blesses (4W)",
+            Self::Medbay => "Un lit de soins : on y guerit plus vite, et sans kit (4W)",
             Self::Workshop => "Un colon y fabrique les armes, armures et kits commandes dans Fabriquer",
             Self::Lab => "Un colon y etudie especes et projets (bouton Recherche)",
             Self::Room => "Un lit prive pour un seul colon (moral +10)",

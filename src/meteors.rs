@@ -182,9 +182,8 @@ fn fall(
             let force = blast(t.translation, at);
             if force > 0.0 && c.is_present() {
                 c.health = (c.health - 45.0 * force * c.armor.dmg_mult()).max(0.0);
-                if !c.injured {
-                    c.injured = true;
-                    state.log(format!("{} a ete blesse(e) par une meteorite ! Utilisez un Kit medical.", c.name));
+                if c.body.catch(crate::health::Ailment::Burn) {
+                    state.log(format!("{} est brule(e) par une meteorite ! Au lit, et vite un soigneur.", c.name));
                 }
             }
         }

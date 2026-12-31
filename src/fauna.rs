@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use rand::Rng;
 
+use crate::health::Ailment;
 use crate::buildings::{blocks_way, BuildStatus, Building};
 use crate::colonists::Colonist;
 use crate::map::MapLayout;
@@ -279,9 +280,9 @@ fn update_hostiles(
             {
                 let dmg = h.dmg * col.armor.dmg_mult() * col.mods().damage_taken;
                 col.health = (col.health - dmg).max(0.0);
-                if rng.gen_bool(0.28) && !col.injured {
-                    col.injured = true;
-                    state.log(format!("{} a ete blesse(e) ! Utilisez un Kit medical.", col.name));
+                let (harm, what) = if kind == HostileKind::Spitter { (Ailment::Burn, "est brule(e) par l'acide") } else { (Ailment::Wound, "saigne") };
+                if rng.gen_bool(0.28) && col.body.catch(harm) {
+                    state.log(format!("{} {what} ! Au lit, et vite un soigneur.", col.name));
                 }
                 vfx_ev.send(SpawnVfxEvent::Spark {
                     pos: ctr.translation + Vec3::Y * 1.1,

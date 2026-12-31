@@ -92,6 +92,7 @@ fn mark_game_started(mut session: ResMut<GameSession>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::health::Ailment;
     use crate::atmosphere::AtmospherePlugin;
     use crate::buildings::BuildingsPlugin;
     use crate::colonists::ColonistsPlugin;
@@ -317,13 +318,63 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         let mut teo = crew_member(world, "Teo Marsh");
-        teo.injured = true;
+        teo.body.catch(Ailment::Wound);
         teo.health = 30.0;
         run_hours(&mut app, 4.0);
         let world = app.world_mut();
         assert_eq!(world.resource::<ColonyState>().meds, 1);
         let teo = crew_member(world, "Teo Marsh");
-        assert!(!teo.injured && teo.health > 60.0);
+        assert!(!teo.body.needs_care() && teo.health > 60.0);
+        assert!(teo.status.starts_with("Alite"), "{}", teo.status);
+        // Deux jours de lit au plus, et le travail reprend
+        for _ in 0..30 { run_hours(&mut app, 1.0); }
+        assert!(!crew_member(app.world_mut(), "Teo Marsh").body.is_ill());
+    }
+
+    #[test]
+    fn the_infirmary_has_one_bed_and_saves_the_medkits() {
+        let mut app = before_the_heat(500.0);
+        app.world_mut().spawn((Building::built(crate::state::BuildingType::Medbay), Transform::from_xyz(6.0, 0.0, 6.0)));
+        let world = app.world_mut();
+        for name in ["Teo Marsh", "Ayla Varn"] {
+            crew_member(world, name).body.catch(Ailment::Wound);
+        }
+        world.resource_mut::<ColonyState>().meds = 0;
+        run_hours(&mut app, 2.0);
+        let nursed = |app: &mut App| app.world_mut().query::<&Colonist>().iter(app.world()).filter(|c| c.status == "Alite (soins)").count();
+        assert_eq!(nursed(&mut app), 1);
+        for _ in 0..24 { run_hours(&mut app, 1.0); }
+        let world = app.world_mut();
+        assert!(world.query::<&Colonist>().iter(world).all(|c| !c.body.needs_care()), "chacun son tour");
+    }
+
+    #[test]
+    fn an_emergency_wakes_the_healer_at_night() {
+        let mut app = before_the_heat(500.0);
+        let world = app.world_mut();
+        world.resource_mut::<ColonyState>().hour = 23.0;
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) { c.rest = 40.0; }
+        run_hours(&mut app, 2.0);
+        let world = app.world_mut();
+        assert!(world.query::<&Colonist>().iter(world).all(|c| c.resting));
+        crew_member(world, "Teo Marsh").body.catch(Ailment::Wound);
+        run_hours(&mut app, 3.0);
+        assert!(!crew_member(app.world_mut(), "Teo Marsh").body.needs_care());
+    }
+
+    #[test]
+    fn the_only_healer_treats_their_own_wound() {
+        use crate::skills::{Job, Priority};
+        let mut app = before_the_heat(500.0);
+        let world = app.world_mut();
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            if c.name != "Iris Kalo" { c.priorities.0[Job::Heal as usize] = Priority::Never; }
+        }
+        crew_member(world, "Iris Kalo").body.catch(Ailment::Burn);
+        run_hours(&mut app, 5.0);
+        let world = app.world_mut();
+        assert!(world.resource::<ColonyState>().meds < 2);
+        assert!(crew_member(world, "Iris Kalo").status.starts_with("Alite"));
     }
 
     #[test]
@@ -357,10 +408,10 @@ mod tests {
         }
         // Teo est incapable de soigner
         crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
-        crew_member(world, "Iris Kalo").injured = true;
+        crew_member(world, "Iris Kalo").body.catch(Ailment::Wound);
         run_hours(&mut app, 4.0);
         assert_eq!(app.world().resource::<ColonyState>().meds, 2);
-        assert!(crew_member(app.world_mut(), "Iris Kalo").injured);
+        assert!(crew_member(app.world_mut(), "Iris Kalo").body.needs_care());
     }
 
     #[test]
@@ -1343,7 +1394,7 @@ mod tests {
         let world = app.world_mut();
         crew_member(world, "Teo Marsh").morale = 0.0;
         crew_member(world, "Teo Marsh").mood.remember(crate::mood::Cause::Grief);
-        crew_member(world, "Teo Marsh").injured = true;
+        crew_member(world, "Teo Marsh").body.catch(Ailment::Wound);
         world.resource_mut::<ColonyState>().meds = 0;
         run_hours(&mut app, 4.6);
         let world = app.world_mut();

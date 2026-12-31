@@ -6,6 +6,7 @@ use crate::buildings::{BuildStatus, Building, BuildingPart, PERCH};
 use crate::fauna::{bring_down, HostileCreature, HostileKind, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
 use crate::nav::{Nav, Route};
+use crate::health::{slip_risk, Ailment, Body, Repose};
 use crate::heatwave::gives_shade;
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
 use crate::research::{Topic, SPECIES_SCIENCE};
@@ -75,7 +76,8 @@ pub struct Colonist {
     pub status: &'static str,
     pub weapon: WeaponKind,
     pub armor: ArmorKind,
-    pub injured: bool,
+    #[serde(default)]
+    pub body: Body,
     pub deprived: bool,
     pub fire_cd: f32,
     pub work_timer: f32,
@@ -156,7 +158,7 @@ impl Colonist {
             status: "Pret",
             weapon: WeaponKind::Knife,
             armor: ArmorKind::Suit,
-            injured: false,
+            body: Body::default(),
             deprived: false,
             fire_cd: 0.0,
             work_timer: 0.0,
@@ -227,6 +229,9 @@ impl Colonist {
         } else if state.meat >= RAW_MEAT {
             state.meat -= RAW_MEAT;
             self.last_dish = None;
+            if rand::random::<f32>() < 0.3 && self.body.catch(Ailment::Poisoning) {
+                state.log(format!("{} a une intoxication : la viande crue ne passe pas.", self.name));
+            }
             (45.0, 0.0, Cause::RawMeat)
         } else {
             return;
@@ -247,7 +252,6 @@ impl Colonist {
         let state = [
             need(self.food, "A faim", "Affame"),
             need(self.water, "A soif", "Assoiffe"),
-            self.injured.then_some(("Blesse", -12.0)),
             (self.sun > TOO_HOT).then_some(("A trop chaud", -8.0)),
             (self.rest < REST_WEARY).then_some(("Epuise", -10.0)),
             self.in_the_dark.then_some(("Seul dans le noir", -6.0)),
@@ -256,6 +260,7 @@ impl Colonist {
         state
             .into_iter()
             .flatten()
+            .chain(self.body.pains())
             .chain(self.mood.causes().map(|c| (c.label(), c.value())))
             .map(|(label, v)| (label, if v < 0.0 { v * loss } else { v }))
             .collect()
@@ -325,8 +330,41 @@ impl Colonist {
         self.weapon.dmg() * self.mods().damage * self.skills.factor(Skill::Combat)
     }
 
-    fn needs_medkit(&self) -> bool {
-        self.is_present() && (self.injured || self.health < 50.0)
+    fn heals(&self) -> bool {
+        self.skills.can(Skill::Medicine) && self.priorities.0[Job::Heal as usize] != Priority::Never
+    }
+
+    fn needs_care(&self) -> bool {
+        self.is_present() && (self.body.needs_care() || self.health < 50.0)
+    }
+
+    pub fn station(&self) -> Option<Entity> {
+        self.station
+    }
+
+    fn repose(&self) -> Repose {
+        match self.status {
+            "Alite (soins)" => Repose::Nursed,
+            s if s.starts_with("Alite") || s.starts_with("Dort") => Repose::Lying,
+            _ => Repose::Up,
+        }
+    }
+
+    /// Le mal évolue ; bien nourri et couché, on reprend des forces.
+    fn convalesce(&mut self, hours: f32) -> Option<&'static str> {
+        let repose = self.repose();
+        let (loss, news) = self.body.pass(hours, repose, rand::random());
+        let gain = match repose {
+            _ if loss > 0.0 || self.water <= 0.0 || self.food <= 0.0 => 0.0,
+            Repose::Up => 0.0,
+            Repose::Lying => 1.0,
+            Repose::Nursed => 6.0,
+        };
+        self.health = (self.health - loss + gain * hours).clamp(0.0, 100.0);
+        let drain = self.body.drain() * hours;
+        self.water = (self.water - drain).max(0.0);
+        self.food = (self.food - drain).max(0.0);
+        news
     }
 
     pub fn is_alive(&self) -> bool {
@@ -391,18 +429,10 @@ impl Colonist {
         0.6 + 0.6 * self.morale / 100.0
     }
 
-    /// Applique un kit médical. Sans effet (`false`) sur un colon décédé.
-    pub fn apply_medkit(&mut self, bonus: f32) -> bool {
-        self.treat(55.0 + bonus)
-    }
-
-    fn treat(&mut self, amount: f32) -> bool {
-        if !self.is_alive() {
-            return false;
-        }
+    /// Reçoit des soins ; `slip` dit que le geste a raté. Renvoie `true` si la plaie s'infecte.
+    fn treat(&mut self, amount: f32, slip: bool) -> bool {
         self.health = (self.health + amount).min(100.0);
-        self.injured = false;
-        true
+        self.body.treat(slip)
     }
 }
 
@@ -574,6 +604,13 @@ fn update_selection_rings(
     }
 }
 
+/// Soins donnés par `healer` : de 35 à 85 points selon son niveau ; mal équipé et peu doué, il peut les rater.
+fn care(patient: Entity, healer: &Colonist, kit: bool, state: &ColonyState) -> (Entity, f32, bool, bool) {
+    let level = healer.skills.level(Skill::Medicine);
+    let slip = kit && rand::random::<f32>() < slip_risk(level);
+    (patient, 35.0 + 5.0 * level as f32 + state.research.medkit_bonus(), slip, kit)
+}
+
 /// Distance d'un bâtiment à laquelle une créature met la base en danger.
 const BASE_WATCH: f32 = 24.0;
 /// Distance à laquelle un colon isolé réagit pour lui-même.
@@ -624,7 +661,11 @@ fn update_colonists(
     if dt <= 0.0 { return; }
     let hours = dt / 10.0;
 
-    let has_medbay = buildings.iter().any(|(_, b, _)| b.kind == BuildingType::Medbay && b.efficiency() > 0.2);
+    let medbays: Vec<(Entity, Vec3)> = buildings
+        .iter()
+        .filter(|(_, b, _)| b.kind == BuildingType::Medbay && b.efficiency() > 0.2)
+        .map(|(e, _, t)| (e, t.translation))
+        .collect();
 
     let usable = |kind: BuildingType| -> Vec<Vec3> {
         buildings.iter().filter(|(_, b, _)| b.kind == kind && b.efficiency() > 0.0).map(|(_, _, t)| t.translation).collect()
@@ -670,13 +711,37 @@ fn update_colonists(
         .collect();
     let mut deaths = 0;
 
-    // L'infirmerie soigne déjà gratuitement : les kits sont gardés tant qu'elle fonctionne
-    let patients: Vec<(Entity, Vec3)> = if has_medbay {
-        Vec::new()
-    } else {
-        colonists.iter().filter(|(_, c, _)| c.needs_medkit()).map(|(e, _, t)| (e, t.translation)).collect()
+    // On soigne un patient couché, ou debout si un ordre l'empêche de se coucher ; l'infirmerie épargne les kits
+    let can_care = !medbays.is_empty() || state.meds > 0;
+    let patients: Vec<(Entity, Vec3, bool, bool)> = colonists
+        .iter()
+        .filter(|(_, c, _)| c.needs_care() && (c.repose() != Repose::Up || state.alert || c.order != ColonistOrder::Auto))
+        .map(|(e, c, t)| (e, t.translation, c.repose() == Repose::Nursed, c.body.is_urgent() || c.health < 25.0))
+        .collect();
+    let keeps_bed = |c: &Colonist| c.body.bedridden() || (can_care && c.health < 50.0);
+    let who = |fit: &dyn Fn(&Colonist) -> bool| -> Vec<Entity> {
+        colonists.iter().filter(|(_, c, _)| c.is_present() && c.heals() && fit(c)).map(|(e, ..)| e).collect()
     };
-    let mut treated: Vec<(Entity, f32)> = Vec::new();
+    let mut healers = who(&|c| !keeps_bed(c));
+    if healers.is_empty() {
+        // Un soigneur convalescent se lève pour les autres
+        healers = who(&|c| !c.needs_care());
+    }
+    // Une urgence réveille le meilleur soigneur
+    let on_call = colonists
+        .iter()
+        .filter(|(e, ..)| healers.contains(e) && patients.iter().any(|(_, _, nursed, grave)| *grave && (*nursed || state.meds > 0)))
+        .max_by_key(|(_, c, _)| c.skills.level(Skill::Medicine))
+        .map(|(e, ..)| e);
+    // Personne ne peut soigner et tout le monde est couché : le plus vaillant reste debout
+    let fittest = colonists
+        .iter()
+        .filter(|(_, c, _)| c.is_present())
+        .max_by(|a, b| a.1.health.total_cmp(&b.1.health))
+        .filter(|_| !can_care && colonists.iter().all(|(_, c, _)| !c.is_present() || keeps_bed(c)))
+        .map(|(e, ..)| e);
+    // (patient, santé rendue, soins ratés, prend un kit)
+    let mut treated: Vec<(Entity, f32, bool, bool)> = Vec::new();
     let mut forged: Vec<Gear> = Vec::new();
     trim_orders(&mut state, colonists.iter().map(|(_, c, _)| c));
     let towers: Vec<(Entity, Vec3)> = buildings
@@ -753,13 +818,14 @@ fn update_colonists(
             continue;
         }
         c.progress = 0.0;
-        // Soin passif si Infirmerie alimentée
-        if has_medbay && c.health < 100.0 && c.water > 0.0 && c.food > 0.0 {
-            c.health = (c.health + 1.8 * dt).min(100.0);
-            if c.health > 85.0 { c.injured = false; }
+        if let Some(news) = c.convalesce(hours) {
+            state.log(format!("{} {news}.", c.name));
         }
-        let spd_mult = if c.injured { 0.72 } else { 1.0 };
-        let work = dt * c.work_speed();
+        if !can_care {
+            c.body.asked = false;
+        }
+        let spd_mult = c.body.pace();
+        let work = dt * c.work_speed() * spd_mult;
         let mods = c.mods();
 
         // Besoins vitaux
@@ -980,6 +1046,51 @@ fn update_colonists(
             }
         }
 
+        let room = c.room.and_then(|r| rooms.iter().find(|(e, _)| *e == r)).map(|(_, p)| *p);
+        let own_bed = c.bed.and_then(|(s, _)| shelters.iter().find(|(e, _)| *e == s)).map(|(_, p)| *p);
+        let bed = room.or(own_bed).or_else(|| nearest_of(&shelter_spots, tr.translation));
+
+        // Blessé ou malade : au lit, celui de l'infirmerie d'abord ; un ordre ou une alerte le relève
+        if available && keeps_bed(&c) && fittest != Some(ent) && on_call != Some(ent) {
+            let medbay = medbays
+                .iter()
+                .filter(|(e, _)| !stations.iter().any(|(s, who)| s == e && *who != ent))
+                .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)));
+            c.resting = false;
+            if let Some((site, _)) = medbay {
+                c.station = Some(*site);
+                stations.push((*site, ent));
+            }
+            if let Some(goal) = medbay.map(|(_, p)| *p).or(bed).filter(|p| p.distance(tr.translation) > 2.6) {
+                c.set_job(None);
+                c.status = "Va s'aliter";
+                move_toward(&mut tr, goal, 3.4 * spd_mult * dt, &mut c, &nav);
+                continue;
+            }
+            c.status = match (medbay, room, bed) {
+                (Some(_), ..) => "Alite (soins)",
+                (_, Some(_), _) => "Alite (chambre)",
+                (.., Some(_)) => "Alite (abri)",
+                _ => "Alite par terre",
+            };
+            c.rest = (c.rest + 14.0 * hours).min(100.0);
+            // Seul soigneur valable : il se soigne lui-même, plus lentement
+            let kit = medbay.is_none();
+            let supplied = !kit || state.meds as usize > treated.iter().filter(|t| t.3).count();
+            if c.needs_care() && healers.is_empty() && c.heals() && supplied {
+                c.set_job(Some(Job::Heal));
+                c.work_timer += c.practice(Skill::Medicine, work, &mut state);
+                c.progress = c.work_timer / 8.0;
+                if c.work_timer >= 8.0 {
+                    c.work_timer = 0.0;
+                    treated.push(care(ent, &c, kit, &state));
+                }
+            } else {
+                c.set_job(None);
+            }
+            continue;
+        }
+
         // Trop chaud : une pause à l'ombre, sauf ordre du joueur ou alerte
         if let Some(shade) = nearest_of(&shades, tr.translation).filter(|_| available && c.cooling) {
             c.status = "A l'ombre";
@@ -992,12 +1103,9 @@ fn update_colonists(
         }
 
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
-        let room = c.room.and_then(|r| rooms.iter().find(|(e, _)| *e == r)).map(|(_, p)| *p);
-        let own_bed = c.bed.and_then(|(s, _)| shelters.iter().find(|(e, _)| *e == s)).map(|(_, p)| *p);
-        let bed = room.or(own_bed).or_else(|| nearest_of(&shelter_spots, tr.translation));
         let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
         let recovery = if bed_far.is_some() { 0.0 } else if room.is_some() { 32.0 } else if bed.is_some() { 28.0 } else { 14.0 };
-        if c.update_rest(hours, available, recovery, slot) {
+        if c.update_rest(hours, available && on_call != Some(ent), recovery, slot) {
             c.progress = c.rest / 100.0;
             if let Some(goal) = bed_far {
                 c.status = "Va dormir";
@@ -1147,8 +1255,11 @@ fn update_colonists(
                 *slot = Some((target, pos, d));
             }
         };
-        if state.meds as usize > treated.len() {
-            for (p_ent, p_pos) in patients.iter().filter(|(p, _)| *p != ent && !treated.iter().any(|(t, _)| t == p)) {
+        let spare_kit = state.meds as usize > treated.iter().filter(|t| t.3).count();
+        let mut urgent = false;
+        for (p_ent, p_pos, nursed, grave) in patients.iter().filter(|(p, ..)| *p != ent && !treated.iter().any(|t| t.0 == *p)) {
+            if *nursed || spare_kit {
+                urgent |= *grave;
                 offer(Job::Heal, *p_ent, *p_pos);
             }
         }
@@ -1194,6 +1305,8 @@ fn update_colonists(
         }
 
         let job = c.priorities.pick(|j| targets[j as usize].is_some() && c.skills.can(j.skill()) && (!relaxing || j == Job::Heal));
+        // Quelqu'un se vide de son sang : les soins passent avant le reste
+        let job = if urgent && c.heals() { Some(Job::Heal) } else { job };
         c.set_job(job);
         let Some((job, (target, target_pos, _))) = job.and_then(|j| targets[j as usize].map(|t| (j, t))) else {
             c.status = "En veille";
@@ -1229,8 +1342,8 @@ fn update_colonists(
                 c.progress = c.work_timer / 4.0;
                 if c.work_timer >= 4.0 {
                     c.work_timer = 0.0;
-                    // De 35 à 85 points selon le niveau (55 à la main, sans médecin)
-                    treated.push((target, 35.0 + 5.0 * c.skills.level(Skill::Medicine) as f32 + state.research.medkit_bonus()));
+                    let nursed = patients.iter().any(|(p, _, nursed, _)| *p == target && *nursed);
+                    treated.push(care(target, &c, !nursed, &state));
                 }
             }
         } else if job == Job::Cook {
@@ -1390,12 +1503,19 @@ fn update_colonists(
             state.log(format!("{name} recoit : {}.", gear.name()));
         }
     }
-    for (patient, amount) in treated {
-        if let Ok((_, mut c, _)) = colonists.get_mut(patient) {
-            if state.meds > 0 && c.treat(amount) {
-                state.meds -= 1;
-                state.log(format!("{} recoit des soins (+{amount:.0} sante, 1 kit utilise).", c.name));
-            }
+    for (patient, amount, slip, kit) in treated {
+        let Ok((_, mut c, _)) = colonists.get_mut(patient) else { continue };
+        if !c.is_alive() || (kit && state.meds == 0) {
+            continue;
+        }
+        if kit {
+            state.meds -= 1;
+        }
+        let used = if kit { " (1 kit utilise)" } else { " a l'infirmerie" };
+        if c.treat(amount, slip) {
+            state.log(format!("Soins rates : la plaie de {} s'infecte. Il faut recommencer.", c.name));
+        } else {
+            state.log(format!("{} a ete soigne(e){used}.", c.name));
         }
     }
 
@@ -1574,17 +1694,17 @@ mod tests {
     }
 
     #[test]
-    fn medkit_heals_the_living_but_not_the_dead() {
+    fn a_bleeding_colonist_weakens_until_treated_then_recovers_in_bed() {
         let mut c = colonist();
-        c.health = 20.0;
-        c.injured = true;
-        assert!(c.apply_medkit(0.0));
-        assert_eq!(c.health, 75.0);
-        assert!(!c.injured);
-
-        c.health = 0.0;
-        assert!(!c.apply_medkit(0.0));
-        assert_eq!(c.health, 0.0);
+        c.body.catch(Ailment::Wound);
+        for _ in 0..50 { c.convalesce(0.1); }
+        assert!(c.health < 91.0 && c.needs_care() && c.body.pace() < 0.7);
+        c.health = 40.0;
+        assert!(!c.treat(35.0, false));
+        assert!(c.health == 75.0 && !c.needs_care() && c.body.bedridden());
+        c.status = "Alite (soins)";
+        for _ in 0..110 { c.convalesce(0.1); }
+        assert!(c.health == 100.0 && !c.body.is_ill());
     }
 
     #[test]
@@ -1611,7 +1731,7 @@ mod tests {
         calm.traits = &[Trait::Optimist];
         for c in [&mut rough, &mut calm] {
             c.mood.remember(Cause::BareGround);
-            c.injured = true;
+            c.body.catch(Ailment::Wound);
             c.rest = 10.0;
         }
         assert!(cosy.mood_target() > colonist().mood_target());

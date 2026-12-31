@@ -25,10 +25,11 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 - **Survie** : la faim et la soif à zéro font perdre de la santé, le moral règle la vitesse de travail, et les colons épuisés vont dormir à l'abri.
 - **Énergie & stockage** : les batteries se chargent le jour et alimentent la base la nuit ; chaque dépôt augmente le stock maximal ; les ruines se déblaient contre 30 % des matériaux.
 - **Fin de partie** : activez les 3 monolithes puis tenez 12 h de jeu jusqu'à l'arrivée des secours. La partie est perdue si tout l'équipage meurt.
-- **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour choisir les plats à garder en stock (cuisinés par un colon), fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, soigner les colons blessés ou utiliser l'Infirmerie (la Cuisine et l'Atelier doivent être construits et alimentés).
+- **Artisanat, Cuisine, Médecine & Équipement** : bouton **Fabriquer** pour choisir les plats à garder en stock (cuisinés par un colon), fabriquer des kits médicaux, forger des **Fusils à plasma** et des **Armures composites**, envoyer un colon au lit pour des soins (la Cuisine et l'Atelier doivent être construits et alimentés).
 - **Portail** : les colons contournent clôtures et murs et passent par le portail, qui s'ouvre devant eux ; pendant une attaque, ils se battent à l'abri derrière la clôture.
 - **Attaques des nids** : la première arrive le 3e jour, puis une tous les deux jours environ, de plus en plus grosses et variées, annoncées 6 h à l'avance. Un camp bruyant les fait venir plus vite ; sans nid actif, elles cessent.
 - **Eau sauvage** : réserve vide, les colons assoiffés vont boire à l'oasis, à un cactus ou à une gourde déjà étudiée.
+- **Blessures & maladies** : plaie, brûlure, infection ou intoxication ; le blessé garde le lit et attend un soigneur. Des soins ratés infectent la plaie, et le lit de l'**Infirmerie** guérit plus vite, sans kit.
 - **Vagues de chaleur** : annoncées 12 h à l'avance, elles assoiffent et fatiguent les colons au soleil, qui font des pauses à l'ombre ; les champs boivent la réserve d'eau et sèchent si elle manque.
 - **Pluies de météorites** : la zone visée est marquée au sol 4 h à l'avance ; les roches abîment ce qui s'y trouve et laissent de la ferraille et du cristal à ramasser.
 - **Désert qui verdit** : simple décor, la verdure gagne la vallée quand la colonie cultive et condense de l'eau. Les plantes cueillies repoussent.

@@ -316,7 +316,7 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                             b.spawn(text("Poste defensif ici", 12.0, TEXT_MAIN));
                         });
                         row.spawn((HealBtn, button(Color::srgb(0.16, 0.56, 0.34)))).with_children(|b| {
-                            b.spawn(text("Soigner (1 Kit)", 12.0, Color::WHITE));
+                            b.spawn(text("Au lit et soins", 12.0, Color::WHITE));
                         });
                         spawn_choices(row);
                     });
@@ -574,7 +574,7 @@ fn update_crew(
             CYAN
         } else if *inter != Interaction::None {
             BORDER_AMBER
-        } else if c.is_alive() && (c.injured || c.deprived) {
+        } else if c.is_alive() && (c.body.needs_care() || c.deprived) {
             Color::srgb(0.90, 0.22, 0.16)
         } else {
             Color::srgba(0.0, 0.0, 0.0, 0.7)
@@ -777,7 +777,7 @@ fn update_selection_panel(
                     ColonistOrder::AttackNest(_) => "Assaut sur nid",
                     ColonistOrder::ActivateMonolith(_) => "Activation monolithe",
                 };
-                let inj_lbl = if c.injured { " [BLESSE!]" } else { "" };
+                let inj_lbl = if c.body.needs_care() { " [A SOIGNER]" } else { "" };
                 let skills: Vec<_> = Skill::ALL.iter().map(|s| format!("{} {}", s.name(), c.skills.level(*s))).collect();
                 let tastes: String = [(Interest::Likes, "Aime"), (Interest::Dislikes, "N'aime pas"), (Interest::Incapable, "Incapable")]
                     .into_iter()
@@ -788,13 +788,13 @@ fn update_selection_panel(
                     .collect();
                 let traits: Vec<_> = c.traits.iter().map(|t| format!("{} ({})", t.name(), t.desc())).collect();
                 info = format!(
-                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
-                    c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale,
+                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nCorps : {}\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
+                    c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale, c.body.report(),
                     c.weapon.name(), c.armor.name(), skills.join(" | "), tastes, traits.join("\n")
                 );
                 show_action = Some("Mode Auto");
                 show_post = true;
-                show_heal = c.is_present() && (c.injured || c.health < 95.0);
+                show_heal = c.is_present() && !c.body.asked && (c.body.is_ill() || c.health < 95.0);
             }
         }
         Some(SelectedKind::Building(e)) => {
@@ -1109,15 +1109,14 @@ fn handle_context_actions(
     for inter in &heal_q {
         if *inter != Interaction::Pressed { continue; }
         if let Some(SelectedKind::Colonist(e)) = sel.selected {
-            if state.meds > 0 {
-                if let Ok((mut c, _)) = colonists.get_mut(e) {
-                    if c.apply_medkit(state.research.medkit_bonus()) {
-                        state.meds -= 1;
-                        state.log(format!("{} soigne(e) avec un Kit medical !", c.name));
-                    }
+            if let Ok((mut c, _)) = colonists.get_mut(e) {
+                c.body.asked = true;
+                c.order = ColonistOrder::Auto;
+                let name = c.name;
+                state.log(format!("{name} va au lit et attend un soigneur."));
+                if state.meds == 0 {
+                    state.log("Aucun Kit medical : fabriquez-en a l'Atelier, ou construisez une Infirmerie.");
                 }
-            } else {
-                state.log("Aucun Kit medical ! Fabriquez-en dans l'Atelier.");
             }
         }
     }

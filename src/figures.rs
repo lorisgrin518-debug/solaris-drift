@@ -286,7 +286,7 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
     if pace > 0.3 && !at_work {
         return Gesture::Walk;
     }
-    if c.status.starts_with("Dort") {
+    if c.status.starts_with("Dort") || c.status.starts_with("Alite") {
         return Gesture::Sleep;
     }
     // Le temps de recharge ne court que juste après un tir
@@ -343,6 +343,7 @@ fn choose(
 fn sleeping_place(kind: BuildingType, slot: usize) -> Option<Vec3> {
     let places: &[(f32, f32, f32)] = match kind {
         BuildingType::Room => &[(-0.75, 0.82, 0.5)],
+        BuildingType::Medbay => &[(0.0, 0.84, 0.85)],
         BuildingType::Shelter => &[
             (-1.1, 0.77, 0.45),
             (0.7, 0.77, 0.45),
@@ -370,8 +371,9 @@ fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Buildi
         let still_there = f.bed.is_some_and(|(e, _)| sites.contains(e));
         let Ok((c, tr)) = crew.get(f.owner) else { continue };
         let wanted = match c.status {
-            "Dort (chambre)" => BuildingType::Room,
-            "Dort (abri)" => BuildingType::Shelter,
+            "Dort (chambre)" | "Alite (chambre)" => BuildingType::Room,
+            "Dort (abri)" | "Alite (abri)" => BuildingType::Shelter,
+            "Alite (soins)" => BuildingType::Medbay,
             _ => {
                 f.bed = None;
                 continue;
@@ -379,6 +381,7 @@ fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Buildi
         };
         let own = match wanted {
             BuildingType::Room => c.room.map(|r| (r, 0)),
+            BuildingType::Medbay => c.station().map(|m| (m, 0)),
             _ => c.bed,
         };
         if own.is_some() {
