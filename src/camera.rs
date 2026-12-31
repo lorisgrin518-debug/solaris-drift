@@ -252,9 +252,8 @@ fn handle_world_clicks(
     // --- CLIC GAUCHE : poser bâtiment OU sélectionner ---
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(kind) = sel.build_mode {
-            let cost = kind.cost();
-            if state.can_afford(cost) {
-                state.pay(cost);
+            if state.can_build(kind) {
+                state.pay_for(kind);
                 spawn_building(&mut commands, &shared, kind, hit.x, hit.z, false);
                 state.log(format!("Chantier {} lance.", kind.name()));
                 sel.build_mode = None;

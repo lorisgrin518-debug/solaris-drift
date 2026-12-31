@@ -481,9 +481,62 @@ def leisure():
         g=lambda t:(x0+(x1-x0)*t,y0+(y1-y0)*t-.34*math.sin(t*math.pi),z0+(z1-z0)*t); b.tube([g(t/6) for t in range(7)],.008,'acier',GUN,seg=4)
         for k in range(1,6): p=g(k/6); b.cyl(.022,.04,at(p[0],p[1]-.02,p[2]),'acier',GUN,seg=6,bevel=0); b.ball((.042,.055,.042),at(p[0],p[1]-.085,p[2]),'lueur',(1,1,1),sub=1)
     return b
+def ingot(b,m,tint=STEEL): b.skin(lambda u,v:(lambda a,s:(math.copysign(min(abs(math.cos(a))*1.5,1),math.cos(a))*.15*s,v*.07,math.copysign(min(abs(math.sin(a))*1.5,1),math.sin(a))*.06*s))(-u*TAU,1-.22*v),16,2,'acier',tint,m=m,size=(.4,.1))
+def furnace():
+    """Four a metal : coupole de briques, bouche en feu, cheminee, soufflet, ferraille et lingots."""
+    b=Building(); b.piece(core=True); b.cyl(1.55,.50,at(0,-.12,0),'pierre',BASALT,seg=22,bevel=.05,wob=.05)
+    for k in range(11): a=k*TAU/11; b.box((.62,.16,.34),at(math.cos(a)*1.38,.14,math.sin(a)*1.38)@ry(math.pi/2-a),'pierre',SAND,bevel=.03,wob=.02,jit=.14)
+    # coupole : rangs de briques qui se resserrent, ouverte devant (+Z)
+    for lo,hi in((0,3),(3,6),(6,8)):
+        b.piece()
+        for r in range(lo,hi):
+            y=.22+r*.19; rad=.86*math.sqrt(max(.06,1-(r/8.4)**2)); n=max(5,round(rad*TAU/.27))
+            for k in range(n):
+                a=(k+(r%2)*.5)*TAU/n
+                if r<4 and abs((a-math.pi/2+math.pi)%TAU-math.pi)<(.44-.03*r)/max(rad,.3): continue
+                b.box((rad*TAU/n-.012,.18,.26),at(math.cos(a)*rad*.94-.0,y,math.sin(a)*rad*.94-.12)@ry(math.pi/2-a)@rx(-r*.085),'pierre',BRICK if (k*7+r)%5 else (.62,.36,.26),bevel=.02,jit=.13)
+    b.piece(); b.ball((.70,1.25,.70),at(0,.25,-.12),'pierre',(.10,.08,.08),sub=3,flatten=0.)
+    b.box((1.10,.17,.34),at(0,1.03,.68),'pierre',SAND,bevel=.03); [b.box((.18,.84,.32),at(x*.46,.58,.70),'pierre',SAND,bevel=.03) for x in(-1,1)]; b.box((.86,.05,.30),at(0,.21,.78),'acier',GUN)
+    b.piece(); [b.ball((.10,.07,.09),at(-.27+k*.09,.28,.62+.05*(k%2)),'lueur' if k%2 else 'pierre',(.2,.15,.13),sub=1,wob=.3) for k in range(7)]
+    for x,r,h in((-.18,.15,.42),(.16,.13,.36),(0,.18,.56)): b.sheet(lambda u,v:(x+math.cos(u*TAU)*r*math.sin(min(1,v+.15)*math.pi)*.7,.29+v*h,.60+math.sin(u*TAU)*r*.4*math.sin(min(1,v+.15)*math.pi)),10,8,'feu',(1,1,1),thick=.002,wrap=True)
+    b.piece(); b.cyl(.21,1.15,at(0,2.22,-.18),'tole',RUST,seg=18,cuts=3); [ring(b,.215,.018,at(0,y,-.18),'acier',GUN,n=18,k=5) for y in(1.75,2.25,2.72)]; b.cyl(.32,.16,at(0,2.98,-.18),'tole',GUN,seg=18,r2=.05); [b.cyl(.012,.14,at(math.cos(a)*.17,2.85,-.18+math.sin(a)*.17),'acier',STEEL,seg=6) for a in(0,2.1,4.2)]
+    # soufflet
+    b.piece(); m=at(-1.12,.22,.10)@ry(-.35); [b.box((.62,.04,.40),m@at(0,.28+s*.13,0)@rz(s*.16),'bois',WOOD) for s in(-1,1)]; b.ball((.27,.12,.18),m@at(.0,.28,0),'toile',RED,sub=3,wob=.12); b.beam(m@V((.28,.28,0)),m@V((.56,.22,-.05)),.035,'acier',GUN,seg=8); b.beam(m@V((-.30,.46,0)),m@V((-.62,.60,0)),.022,'bois',PALE,seg=8); [b.beam(m@V((x,0,z)),m@V((x,.16,z)),.03,'bois',DARK,seg=6) for x in(-.2,.2) for z in(-.14,.14)]
+    # lingots et ferraille
+    b.piece(); [ingot(b,at(1.10+(k%2)*.02,.23+y*.075,.62-k*.14+y*.07)@ry(.12),STEEL if (k+y)%3 else (.72,.76,.82)) for y in range(3) for k in range(3-y)]; ingot(b,at(1.02,.23,.98)@ry(1.0))
+    b.piece(); [b.box((R.uniform(.2,.4),.03,R.uniform(.15,.3)),at(1.12+R.uniform(-.16,.12),.25+k*.055,-.62+R.uniform(-.14,.14))@ry(R.random()*3)@rx(R.uniform(-.25,.25)),'tole' if k%2 else 'acier',(ORANGE,STEEL,RUST,HULL,TEAL,GUN)[k]) for k in range(6)]; gear(b,.17,at(1.06,.60,-.60)@rx(.3),RUST)
+    return b
+def chip(b,m,s=1.):
+    b.box((.17*s,.03,.17*s),m@at(0,.02,0),'acier',GUN,bevel=.005); b.box((.09*s,.02,.09*s),m@at(0,.043,0),'cristal',(1,1,1),bevel=.004)
+    for k in range(4):
+        for x,z in((-.10,(k-1.5)*.038),(.10,(k-1.5)*.038),((k-1.5)*.038,-.10),((k-1.5)*.038,.10)): b.box((.035*s,.008,.012) if abs(x)==.10 else (.012,.008,.035*s),m@at(x*s,.012,z*s),'acier',STEEL,bevel=0)
+def bench():
+    """Etabli electronique : plan de travail, fer a souder, bras, loupe, ecran et tiroirs a composants."""
+    b=Building(); floor(b,3.0,2.4,10)
+    for x,t,s in((-.74,HULL,TEAL),(.74,(.80,.80,.78),TEAL)): b.piece(); hull(b,1.46,1.72,at(x,.15,-1.12),t,False,s)
+    for x in(-1.42,1.42): b.piece(); b.beam((x,.1,1.0),(x,2.12,1.0),.055,'bois',WOOD,cuts=4,wob=.02); b.beam((x,.1,-1.05),(x,2.36,-1.05),.055,'bois',WOOD,cuts=4,wob=.02); b.beam((x,2.34,-1.15),(x,2.08,1.15),.045,'bois',DARK)
+    b.piece(); b.beam((-1.5,2.36,-1.05),(1.5,2.36,-1.05),.045,'bois',DARK); b.beam((-1.45,2.18,.30),(1.45,2.18,.30),.035,'bois',DARK)
+    awning(b,3.2,-1.2,.40,2.46,2.24,TEAL,CREAM)
+    b.piece(); m=at(-.10,.16,-.30); b.box((2.3,.07,.86),m@at(0,.80,0),'acier',STEEL,bevel=.015); [b.box((.08,.78,.08),m@at(x*1.05,.39,z*.34),'acier',GUN) for x in(-1,1) for z in(-1,1)]; b.box((.62,.52,.74),m@at(.72,.50,0),'tole',ORANGE,bevel=.02); [(b.box((.54,.13,.02),m@at(.72,.33+k*.16,.38),'tole',CREAM),b.box((.14,.02,.03),m@at(.72,.35+k*.16,.40),'acier',GUN)) for k in range(3)]
+    # tapis de travail, carte, processeur et fer a souder
+    b.piece(); m=at(-.45,.998,-.18); b.box((.78,.012,.52),m@at(0,.004,0),'toile',(.20,.42,.44),bevel=0); b.box((.38,.014,.27),m@at(-.12,.02,0)@ry(.12),'tole',GREEN,bevel=.003); chip(b,m@at(-.12,.024,0)@ry(.12),.8); [b.cyl(.014,.045,m@at(-.27+k*.055,.045,.09),'tole',(ORANGE,TEAL,RED)[k],seg=8) for k in range(3)]; chip(b,m@at(.24,.008,-.10)@ry(.5),.8)
+    b.piece(); m=at(.16,.996,.0); b.cyl(.07,.03,m@at(0,.015,0),'acier',GUN,seg=14); b.tube([m@V((.06*math.cos(k*1.2),.03+k*.012,.06*math.sin(k*1.2))) for k in range(12)],.006,'acier',STEEL,seg=5); b.beam(m@V((-.02,.06,0)),m@V((.10,.30,.04)),.018,'tole',ORANGE,seg=8); b.tube([m@V((.10,.30,.04)),m@V((.22,.34,.0)),m@V((.30,.12,-.2)),m@V((.34,.0,-.34))],.010,'toile',GUN,seg=5)
+    # ecran
+    b.piece(); m=at(-1.02,.995,-.52)@ry(.35); b.box((.52,.38,.07),m@at(0,.30,0),'tole',HULL,bevel=.02); b.box((.44,.29,.012),m@at(0,.31,.038),'cristal',(1,1,1),bevel=.003); b.box((.07,.12,.05),m@at(0,.07,-.01),'acier',GUN); b.box((.26,.02,.18),m@at(0,.01,0),'acier',GUN)
+    # bras articule avec loupe et lampe
+    b.piece(); b.cyl(.06,.05,at(.42,1.015,-.58),'acier',GUN,seg=12); b.beam((.42,1.02,-.58),(.18,1.50,-.52),.016,'acier',STEEL,seg=8); b.ball((.03,.03,.03),at(.18,1.50,-.52),'acier',GUN,sub=1); b.beam((.18,1.50,-.52),(-.22,1.42,-.20),.016,'acier',STEEL,seg=8); ring(b,.12,.018,at(-.32,1.37,-.14)@rx(.35),'acier',GUN,n=18,k=6); b.cyl(.108,.012,at(-.32,1.37,-.14)@rx(.35),'lueur',(1,1,1),seg=18,bevel=0)
+    # casiers a composants au mur
+    b.piece(); b.box((1.16,.62,.16),at(.72,1.48,-1.0),'tole',(.62,.64,.66),bevel=.01)
+    for i in range(5):
+        for j in range(3): b.box((.195,.165,.05),at(.72+(i-2)*.22,1.48+(j-1)*.19,-.905),'tole',(ORANGE,CREAM,TEAL,HULL)[(i*2+j)%4],jit=.1); b.box((.07,.018,.02),at(.72+(i-2)*.22,1.50+(j-1)*.19,-.875),'acier',GUN,bevel=0)
+    # bobines de cable, caisse de cristaux, tabouret
+    b.piece(); [(b.cyl(.20,.03,at(1.16,.18+dy,.55),'bois',PALE,seg=18),b.cyl(.13,.17,at(1.16,.27,.55),'tole',RED,seg=16)) for dy in(0,.19)]; b.cyl(.15,.02,at(1.18,.40,.56),'bois',PALE,seg=16); b.cyl(.09,.14,at(1.18,.48,.56),'tole',TEAL,seg=14); b.cyl(.15,.02,at(1.18,.56,.56),'bois',PALE,seg=16)
+    b.piece(); crate(b,.44,.28,.40,at(-1.12,.16,.62)); [b.ball((.06,.16,.06),at(-1.12+dx,.52,.62+dz)@rz(dx*-3),'cristal',(1,1,1),sub=1,flat=True) for dx,dz in((0,0),(.12,.06),(-.11,-.05),(.04,-.11))]
+    b.piece(); b.cyl(.19,.07,at(-.40,.62,.55),'bois',PALE,seg=18,bevel=.015); [b.beam((-.40+math.cos(a)*.18,.16,.55+math.sin(a)*.18),(-.40+math.cos(a)*.10,.60,.55+math.sin(a)*.10),.02,'acier',GUN,seg=6) for a in(.5,2.6,4.7)]
+    return b
 MODELES=dict(Depot=depot,Shelter=shelter,Solar=solar,Condenser=condenser,Campfire=campfire,
     Battery=battery,Pylon=pylon,Collector=collector,Wall=wall,Turret=turret,Absorber=absorber,Farm=farm,Field=field,Kitchen=kitchen,
-    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure)
+    Medbay=medbay,Workshop=workshop,Lab=lab,Room=room,Table=table,Leisure=leisure,Furnace=furnace,Bench=bench)
 def fabrique(modeles):
     out=sys.argv[-1]; name=sys.argv[-2]; R.seed(name); info=modeles[name]().export(f'{out}/{name.lower()}.glb'); json.dump(info,open(f'{out}/{name}.json','w'))
 if __name__=='__main__': fabrique(MODELES)

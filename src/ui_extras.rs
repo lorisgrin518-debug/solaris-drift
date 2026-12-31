@@ -5,6 +5,7 @@ use crate::buildings::Building;
 use crate::colonists::Colonist;
 use crate::food::Dish;
 use crate::food_ui::spawn_dishes;
+use crate::industry::spawn_goods;
 use crate::state::{
     ActiveDilemma, AppScreen, ArmorKind, BuildingType, ColonyState, SelectedKind, Selection, TriggerRaidEvent,
     WeaponKind,
@@ -77,8 +78,8 @@ fn setup_crafting_panel(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 top: Val::Px(200.0),
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-215.0)),
-                width: Val::Px(430.0),
+                margin: UiRect::left(Val::Px(-400.0)),
+                width: Val::Px(800.0),
                 padding: UiRect::all(Val::Px(14.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -93,11 +94,15 @@ fn setup_crafting_panel(mut commands: Commands) {
         ))
         .with_children(|panel| {
             panel.spawn((
-                Text::new("ATELIER, CUISINE & EQUIPEMENT"),
+                Text::new("FABRIQUER"),
                 TextFont { font_size: 15.0, ..default() },
                 TextColor(TEXT_GOLD),
             ));
-            spawn_dishes(panel);
+            panel.spawn(Node { column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
+                let column = Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() };
+                cols.spawn(column.clone()).with_children(spawn_goods);
+                cols.spawn(column).with_children(spawn_dishes);
+            });
             panel.spawn((
                 Text::new("Kits, armes et armures (Atelier alimente)"),
                 TextFont { font_size: 11.5, ..default() },

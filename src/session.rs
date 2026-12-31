@@ -290,7 +290,7 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 8]);
+            c.priorities = Priorities([Priority::Never; 9]);
         }
         for mut n in world.query::<&mut ResourceNode>().iter_mut(world) {
             n.marked = true;
@@ -310,10 +310,10 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         let world = app.world_mut();
         for mut c in world.query::<&mut Colonist>().iter_mut(world) {
-            c.priorities = Priorities([Priority::Never; 8]);
+            c.priorities = Priorities([Priority::Never; 9]);
         }
         // Teo est incapable de soigner
-        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
+        crew_member(world, "Teo Marsh").priorities = Priorities([Priority::High, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never, Priority::Never]);
         crew_member(world, "Iris Kalo").injured = true;
         run_hours(&mut app, 4.0);
         assert_eq!(app.world().resource::<ColonyState>().meds, 2);
@@ -719,6 +719,56 @@ mod tests {
     }
 
     #[test]
+    fn a_crew_turns_scrap_into_processors_on_its_own() {
+        use crate::industry::Good;
+        use crate::state::BuildingType;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
+        for (kind, x) in [(BuildingType::Furnace, -9.0), (BuildingType::Bench, 9.0), (BuildingType::Solar, 13.0), (BuildingType::Battery, 16.0)] {
+            world.spawn((Building::built(kind), Transform::from_xyz(x, 0.0, 9.0)));
+        }
+        let mut state = world.resource_mut::<ColonyState>();
+        state.research.learn_every_tech();
+        (state.scrap, state.crystal) = (120.0, 80.0);
+        for _ in 0..3 {
+            let mut s = app.world_mut().resource_mut::<ColonyState>();
+            (s.food, s.water) = (60.0, 60.0);
+            run_hours(&mut app, 24.0);
+            println!("MES {:?}", app.world().resource::<ColonyState>().goods);
+        }
+        let s = app.world().resource::<ColonyState>();
+        assert!(s.goods.get(Good::Component) >= 2 && s.goods.get(Good::Cpu) >= 1 && s.can_build(BuildingType::Turret), "{:?}", s.goods);
+    }
+
+    #[test]
+    fn only_one_colonist_works_at_a_desk() {
+        use crate::research::{Tech, Topic};
+        use crate::skills::{Job, Priority};
+        use crate::state::BuildingType;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        world.spawn((Building::built(BuildingType::Lab), Transform::from_xyz(-8.0, 0.0, -8.0)));
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.priorities.0[Job::Study as usize] = Priority::High;
+        }
+        assert!(world.resource_mut::<ColonyState>().research.choose(Topic::Tech(Tech::Construction), &mut 0.0));
+        let mut studied = false;
+        for _ in 0..20 {
+            run_hours(&mut app, 0.25);
+            let world = app.world_mut();
+            let busy = world.query::<&Colonist>().iter(world).filter(|c| c.status == "Etudie").count();
+            assert!(busy <= 1, "{busy} colons au meme bureau");
+            studied |= busy == 1;
+        }
+        assert!(studied);
+    }
+
+    #[test]
     fn a_crew_studies_its_way_to_the_turret() {
         use crate::research::{Tech, Topic};
         use crate::state::BuildingType;
@@ -732,7 +782,8 @@ mod tests {
         let mut state = world.resource_mut::<ColonyState>();
         assert!(!state.research.allows(BuildingType::Turret));
         let mut free = 0.0;
-        for t in [Tech::Weaponsmithing, Tech::ElectricGrid, Tech::Turrets] {
+        state.research.cpu_found = true;
+        for t in [Tech::Weaponsmithing, Tech::MetalRefining, Tech::ElectricGrid, Tech::Turrets] {
             assert!(state.research.choose(Topic::Tech(t), &mut free));
         }
         let mut days = 0;
@@ -769,7 +820,7 @@ mod tests {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
         // Et d'avant le Réveil
-        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer", "tech_tree"] {
+        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer", "tech_tree", "goods", "wrecks"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();

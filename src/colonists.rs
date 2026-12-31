@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::industry::{make, next_good, search_wreck, Good};
 use crate::buildings::{BuildStatus, Building, BuildingPart};
 use crate::fauna::{bring_down, HostileCreature, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
@@ -96,6 +97,9 @@ pub struct Colonist {
     pub bed: Option<(Entity, usize)>,
     /// Éveillé la nuit loin de tout feu.
     in_the_dark: bool,
+    /// Bureau, four ou établi occupé : un seul colon par poste.
+    #[serde(skip)]
+    station: Option<Entity>,
     pub away: Away,
     /// Numéro du portrait.
     pub face: usize,
@@ -142,7 +146,7 @@ impl Colonist {
             walk_phase: 0.0,
             skills: Skills::new([4; 7], [Interest::Neutral; 7]),
             traits: &[],
-            priorities: Priorities([Priority::Normal; 8]),
+            priorities: Priorities([Priority::Normal; 9]),
             job: None,
             schedule: Schedule::default(),
             last_dish: None,
@@ -150,6 +154,7 @@ impl Colonist {
             room: None,
             bed: None,
             in_the_dark: false,
+            station: None,
             away: Away::Here,
             face: 0,
         }
@@ -357,7 +362,7 @@ pub struct Profile {
     pub suit: Color,
     skills: Skills,
     traits: &'static [Trait],
-    priorities: [Priority; 8],
+    priorities: [Priority; 9],
 }
 
 /// Les quatre premiers forment l'équipage de départ, les autres sont perdus dans le désert.
@@ -373,7 +378,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.94, 0.62, 0.18),
             skills: Skills::new([7, 4, 2, 2, 3, 4, 2], [Likes, Neutral, Dislikes, Neutral, Neutral, Neutral, Neutral]),
             traits: &[Trait::MasterBuilder, Trait::Tireless, Trait::BigEater],
-            priorities: [Low, High, High, Low, Low, Never, Normal, Low],
+            priorities: [Low, High, High, Low, Low, Never, Normal, Low, Normal],
         },
         Profile {
             name: "Teo Marsh",
@@ -381,7 +386,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.25, 0.62, 0.94),
             skills: Skills::new([3, 6, 3, 0, 7, 1, 5], [Neutral, Likes, Neutral, Incapable, Likes, Dislikes, Likes]),
             traits: &[Trait::Scavenger, Trait::SharpEye, Trait::HeavySleeper],
-            priorities: [Never, Normal, Normal, High, High, Normal, High, Never],
+            priorities: [Never, Normal, Normal, High, High, Normal, High, Never, Normal],
         },
         Profile {
             name: "Iris Kalo",
@@ -389,7 +394,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.38, 0.82, 0.44),
             skills: Skills::new([2, 3, 8, 4, 2, 5, 4], [Dislikes, Neutral, Likes, Likes, Neutral, Neutral, Neutral]),
             traits: &[Trait::GreenThumb, Trait::Frugal, Trait::Fragile],
-            priorities: [Normal, Low, Never, Normal, Never, High, Low, Normal],
+            priorities: [Normal, Low, Never, Normal, Never, High, Low, Normal, Low],
         },
         Profile {
             name: "Dr. Senn",
@@ -397,7 +402,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.88, 0.32, 0.38),
             skills: Skills::new([2, 2, 4, 8, 3, 6, 1], [Neutral, Dislikes, Neutral, Likes, Dislikes, Likes, Dislikes]),
             traits: &[Trait::Surgeon, Trait::Optimist, Trait::Pacifist],
-            priorities: [High, Normal, Low, Never, Never, Normal, Never, High],
+            priorities: [High, Normal, Low, Never, Never, Normal, Never, High, Low],
         },
         Profile {
             name: "Mira Solen",
@@ -405,7 +410,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.66, 0.46, 0.88),
             skills: Skills::new([4, 8, 1, 2, 3, 5, 2], [Neutral, Likes, Dislikes, Neutral, Neutral, Likes, Neutral]),
             traits: &[Trait::Tireless, Trait::Frugal],
-            priorities: [Low, Normal, Normal, Never, Never, Never, High, Normal],
+            priorities: [Low, Normal, Normal, Never, Never, Never, High, Normal, Normal],
         },
         Profile {
             name: "Joran Pike",
@@ -413,7 +418,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.20, 0.74, 0.72),
             skills: Skills::new([3, 2, 6, 3, 2, 0, 8], [Neutral, Dislikes, Likes, Neutral, Neutral, Incapable, Likes]),
             traits: &[Trait::GreenThumb, Trait::BigEater, Trait::Optimist],
-            priorities: [Low, Low, Low, High, Low, High, Never, Never],
+            priorities: [Low, Low, Low, High, Low, High, Never, Never, Low],
         },
         Profile {
             name: "Sana Reyes",
@@ -421,7 +426,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.90, 0.84, 0.36),
             skills: Skills::new([5, 4, 1, 3, 8, 1, 2], [Neutral, Neutral, Dislikes, Neutral, Likes, Dislikes, Neutral]),
             traits: &[Trait::SharpEye, Trait::BigEater],
-            priorities: [Low, Normal, High, Never, High, Never, Normal, Never],
+            priorities: [Low, Normal, High, Never, High, Never, Normal, Never, Low],
         },
         Profile {
             name: "Eli Brandt",
@@ -429,7 +434,7 @@ pub fn profiles() -> Vec<Profile> {
             suit: Color::srgb(0.84, 0.86, 0.90),
             skills: Skills::new([4, 1, 3, 5, 0, 8, 2], [Neutral, Dislikes, Neutral, Neutral, Incapable, Likes, Neutral]),
             traits: &[Trait::Frugal, Trait::Fragile],
-            priorities: [Normal, Normal, Low, Low, Never, Low, Never, High],
+            priorities: [Normal, Normal, Low, Low, Never, Low, Never, High, Normal],
         },
     ]
 }
@@ -602,7 +607,9 @@ fn update_colonists(
         }
     }
 
+    let mut stations: Vec<(Entity, Entity)> = colonists.iter().filter_map(|(e, c, _)| c.station.map(|s| (s, e))).collect();
     for (ent, mut c, mut tr) in &mut colonists {
+        c.station = None;
         if !c.is_alive() {
             if c.status != "Decede" {
                 c.status = "Decede";
@@ -925,7 +932,7 @@ fn update_colonists(
 
         // --- IA autonome à regroupement spatial ---
         // Pour chaque tâche, la cible la plus proche ; puis la priorité du colon décide
-        let mut targets: [Option<(Entity, Vec3, f32)>; 8] = [None; 8];
+        let mut targets: [Option<(Entity, Vec3, f32)>; 9] = [None; 9];
         let here = tr.translation;
         let mut offer = |job: Job, target: Entity, pos: Vec3| {
             let d = here.distance(pos);
@@ -940,11 +947,15 @@ fn update_colonists(
             }
         }
         for (b_ent, b, btr) in &buildings {
-            if b.kind == BuildingType::Lab && b.efficiency() > 0.0 && state.research.topic().is_some() {
+            let free = !stations.iter().any(|(s, who)| *s == b_ent && *who != ent);
+            if free && b.kind == BuildingType::Lab && b.efficiency() > 0.0 && state.research.topic().is_some() {
                 offer(Job::Study, b_ent, btr.translation);
             }
             if b.kind == BuildingType::Kitchen && b.efficiency() > 0.0 && next_dish(&state).is_some() {
                 offer(Job::Cook, b_ent, btr.translation);
+            }
+            if free && b.efficiency() > 0.0 && next_good(&state, b.kind).is_some() {
+                offer(Job::Craft, b_ent, btr.translation);
             }
             let needs_build = b.status == BuildStatus::Blueprint;
             let needs_repair = b.status == BuildStatus::Built && b.hp_ratio() < 0.92 && (time.elapsed_secs() - b.last_hit) > 4.0 && state.scrap >= 1.0;
@@ -998,6 +1009,10 @@ fn update_colonists(
             continue;
         };
 
+        if matches!(job, Job::Study | Job::Craft) {
+            c.station = Some(target);
+            stations.push((target, ent));
+        }
         if job == Job::Heal {
             c.status = "Soigne";
             if tr.translation.distance(target_pos) > 1.8 {
@@ -1022,6 +1037,21 @@ fn update_colonists(
                     c.work_timer = 0.0;
                     if let Some(dish) = cook(&mut state) {
                         state.log(format!("{} a cuisine : {}.", c.name, dish.name()));
+                    }
+                }
+            }
+        } else if job == Job::Craft {
+            c.status = "Fabrique";
+            let station = buildings.get(target).map(|(_, b, _)| b.kind);
+            if tr.translation.distance(target_pos) > 2.4 {
+                move_toward(&mut tr, target_pos, 3.3 * spd_mult * dt, &mut c.walk_phase);
+            } else if let Some((kind, good)) = station.ok().and_then(|k| next_good(&state, k).map(|g| (k, g))) {
+                c.work_timer += c.practice(Skill::Construction, work, &mut state);
+                c.progress = (c.work_timer / good.work()).min(1.0);
+                if c.work_timer >= good.work() {
+                    c.work_timer = 0.0;
+                    if let Some(made) = make(&mut state, kind).filter(|g| *g != Good::Alloy) {
+                        state.log(format!("{} a fabrique : {}.", c.name, made.name()));
                     }
                 }
             }
@@ -1066,8 +1096,7 @@ fn update_colonists(
                     }
                     Some(Topic::Project(p)) => state.log(format!("Projet termine : {}. {}.", p.name(), p.effect())),
                     Some(Topic::Tech(t)) => {
-                        let names: Vec<_> = t.unlocks().iter().map(|b| b.name()).collect();
-                        state.log(format!("Technologie acquise : {}. A construire : {}.", t.name(), names.join(", ")));
+                        state.log(format!("Technologie acquise : {}. Permet : {}.", t.name(), t.grants()));
                     }
                     None => {}
                 }
@@ -1186,7 +1215,13 @@ fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32,
         }
     }
     match kind {
-        NodeKind::Scrap => { state.scrap += take * c.mods().scrap; state.resonance += 0.4; }
+        NodeKind::Scrap => {
+            state.scrap += take * c.mods().scrap;
+            state.resonance += 0.4;
+            if last {
+                search_wreck(state, rand::random());
+            }
+        }
         NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
         NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
         NodeKind::Cactus => { state.water += take * 0.6; state.food += take * 0.6; }

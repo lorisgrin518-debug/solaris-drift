@@ -5,6 +5,7 @@ use rand::Rng;
 use crate::colonists::{profiles, spawn_colonist, Away, Colonist};
 use crate::mood::Cause;
 use crate::skills::{Skill, Trait};
+use crate::industry::find_cpu;
 use crate::state::{ground_pos, AppScreen, ColonyState};
 
 pub struct ExpeditionPlugin;
@@ -35,6 +36,7 @@ struct Loot {
     food: f32,
     science: f32,
     meds: f32,
+    cpu: f32,
 }
 
 impl Destination {
@@ -97,7 +99,7 @@ impl Destination {
     fn loot(self) -> Loot {
         let none = Loot::default();
         match self {
-            Self::Wreck => Loot { scrap: 40.0, meds: 1.0, ..none },
+            Self::Wreck => Loot { scrap: 40.0, meds: 1.0, cpu: 1.0, ..none },
             Self::Canyon => Loot { crystal: 26.0, stone: 25.0, ..none },
             Self::Oasis => Loot { water: 40.0, food: 30.0, ..none },
             Self::Ruins => Loot { science: 35.0, crystal: 8.0, ..none },
@@ -379,7 +381,10 @@ fn bring_back(state: &mut ColonyState, loot: Loot, yields: f32) -> Vec<String> {
     add(&mut state.science, loot.science, "Science");
     let mut kits = 0.0;
     add(&mut kits, loot.meds, "Kit medical");
+    let mut cpus = 0.0;
+    add(&mut cpus, loot.cpu, "Processeur");
     state.meds += kits as u32;
+    find_cpu(state, cpus as u32);
     found
 }
 

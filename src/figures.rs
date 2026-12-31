@@ -267,7 +267,7 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
         "Recolte (ordre)" if mining => Gesture::Swing,
         "Recolte (ordre)" | "Cueille" | "Recolte le champ" | "Seme" | "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
         "Chasse" | "Poste defensif" | "Defend la base" => Gesture::Aim,
-        "Etudie" | "Cuisine" | "Active monolithe" | "Devore tout" => Gesture::Handle,
+        "Etudie" | "Cuisine" | "Fabrique" | "Active monolithe" | "Devore tout" => Gesture::Handle,
         "Se detend" | "S'isole" => Gesture::Sit,
         "Rejoint le feu" => Gesture::Talk,
         _ => Gesture::Idle,

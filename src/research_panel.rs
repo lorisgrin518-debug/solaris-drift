@@ -1,4 +1,4 @@
-//! Fenêtre « Recherche » : technologies à gauche, espèces découvertes au milieu, projets à droite.
+//! Fenêtre « Recherche » : technologies à gauche, suite et projets au milieu, espèces découvertes à droite.
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
@@ -118,15 +118,27 @@ fn sync_panel(
             }
             p.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
                 let column = Node { width: Val::Px(COLUMN), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() };
-                cols.spawn(column.clone()).with_children(|c| {
-                    c.spawn(text("Technologies (du temps de travail)", 13.0, TEXT_MAIN));
-                    for (tech, done, missing) in &content.techs {
-                        let names: Vec<_> = tech.unlocks().iter().map(|b| b.name()).collect();
-                        let detail = missing.clone().filter(|_| !done).unwrap_or_else(|| format!("Permet : {}", names.join(", ")));
+                let techs = |c: &mut ChildBuilder, list: &[(Tech, bool, Option<String>)]| {
+                    for (tech, done, missing) in list {
+                        let detail = missing.clone().filter(|_| !done).unwrap_or_else(|| format!("Permet : {}", tech.grants()));
                         topic_row(c, Topic::Tech(*tech), *done, tech.name(), &detail);
                     }
+                };
+                // En deux colonnes, pour ne pas recouvrir la barre du bas
+                let (first, rest) = content.techs.split_at(7);
+                cols.spawn(column.clone()).with_children(|c| {
+                    c.spawn(text("Technologies (du temps de travail)", 13.0, TEXT_MAIN));
+                    techs(c, first);
                 });
                 cols.spawn(column.clone()).with_children(|c| {
+                    c.spawn(text("Suite", 13.0, TEXT_MAIN));
+                    techs(c, rest);
+                    c.spawn(text("Projets (payes en Science)", 13.0, TEXT_MAIN));
+                    for &(project, done, _) in &content.projects {
+                        topic_row(c, Topic::Project(project), done, project.name(), project.effect());
+                    }
+                });
+                cols.spawn(column).with_children(|c| {
                     let known = content.species.iter().filter(|s| s.1).count();
                     c.spawn(text(format!("Especes identifiees : {known} / {}", Species::ALL.len()), 13.0, TEXT_MAIN));
                     for &(s, known) in &content.species {
@@ -139,12 +151,6 @@ fn sync_panel(
                     }
                     if content.species.len() < Species::ALL.len() {
                         c.spawn(text("Cueillez une plante, apprivoisez ou chassez un\nanimal, abattez une creature pour trouver d'autres especes.", 11.0, TEXT_MUTED));
-                    }
-                });
-                cols.spawn(column).with_children(|c| {
-                    c.spawn(text("Projets (payes en Science)", 13.0, TEXT_MAIN));
-                    for &(project, done, _) in &content.projects {
-                        topic_row(c, Topic::Project(project), done, project.name(), project.effect());
                     }
                     c.spawn(text("La Science vient des especes identifiees (+12)\net du Collecteur.", 11.0, TEXT_MUTED));
                 });
@@ -290,10 +296,10 @@ mod tests {
         click(&mut app, Topic::Species(Species::Ember));
         assert_eq!(app.world().resource::<ColonyState>().research.topic(), Some(project));
         // Une technologie bloquée est refusée, une libre passe à la suite
-        click(&mut app, Topic::Tech(Tech::Turrets));
+        click(&mut app, Topic::Tech(Tech::Electronics));
         click(&mut app, Topic::Tech(Tech::Construction));
         let r = &app.world().resource::<ColonyState>().research;
-        assert_eq!((r.place(Topic::Tech(Tech::Turrets)), r.place(Topic::Tech(Tech::Construction))), (None, Some(1)));
+        assert_eq!((r.place(Topic::Tech(Tech::Electronics)), r.place(Topic::Tech(Tech::Construction))), (None, Some(1)));
 
         app.world_mut().resource_mut::<Selection>().research_open = false;
         app.update();

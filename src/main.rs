@@ -13,6 +13,7 @@ mod food;
 mod food_ui;
 mod hud;
 mod icons;
+mod industry;
 mod map;
 mod models;
 mod monsters;
@@ -106,6 +107,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
-        .add_plugins(awakening::AwakeningPlugin)
+        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin))
         .run();
 }

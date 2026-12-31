@@ -135,12 +135,15 @@ pub enum Tech {
     ShadeFarming,
     Crystals,
     Turrets,
+    MetalRefining,
+    Electronics,
+    CpuAssembly,
 }
 
 impl Tech {
-    pub const ALL: [Self; 10] = [
-        Self::Construction, Self::Fortifications, Self::Weaponsmithing, Self::ElectricGrid, Self::SolarPanels,
-        Self::EnergyStorage, Self::FirstAid, Self::ShadeFarming, Self::Crystals, Self::Turrets,
+    pub const ALL: [Self; 13] = [
+        Self::Construction, Self::Fortifications, Self::Weaponsmithing, Self::MetalRefining, Self::ElectricGrid, Self::Electronics,
+        Self::CpuAssembly, Self::Turrets, Self::SolarPanels, Self::EnergyStorage, Self::Crystals, Self::FirstAid, Self::ShadeFarming,
     ];
 
     pub fn name(self) -> &'static str {
@@ -155,6 +158,9 @@ impl Tech {
             Self::ShadeFarming => "Cultures a l'ombre",
             Self::Crystals => "Etude des cristaux",
             Self::Turrets => "Tourelles automatiques",
+            Self::MetalRefining => "Affinage du metal",
+            Self::Electronics => "Electronique",
+            Self::CpuAssembly => "Assemblage de processeurs",
         }
     }
 
@@ -171,7 +177,18 @@ impl Tech {
             Self::ShadeFarming => &[Farm],
             Self::Crystals => &[Collector, Absorber],
             Self::Turrets => &[Turret],
+            Self::MetalRefining => &[Furnace],
+            Self::Electronics => &[Bench],
+            Self::CpuAssembly => &[],
         }
+    }
+
+    /// Ce que la technologie permet, en clair.
+    pub fn grants(self) -> String {
+        if self == Self::CpuAssembly {
+            return "Processeur, a l'etabli electronique".into();
+        }
+        self.unlocks().iter().map(|b| b.name()).collect::<Vec<_>>().join(", ")
     }
 
     /// Heures de travail pour un chercheur moyen.
@@ -180,15 +197,19 @@ impl Tech {
             Self::SolarPanels => 4.0,
             Self::ShadeFarming => 6.0,
             Self::Crystals => 10.0,
-            Self::Turrets => 24.0,
+            Self::Electronics => 12.0,
+            Self::CpuAssembly => 16.0,
+            Self::Turrets => 48.0,
             _ => 8.0,
         }
     }
 
     fn after(self) -> &'static [Tech] {
         match self {
-            Self::SolarPanels | Self::EnergyStorage | Self::Crystals => &[Self::ElectricGrid],
-            Self::Turrets => &[Self::Weaponsmithing, Self::ElectricGrid],
+            Self::SolarPanels => &[Self::ElectricGrid],
+            Self::Electronics => &[Self::MetalRefining, Self::ElectricGrid],
+            Self::EnergyStorage | Self::Crystals | Self::CpuAssembly => &[Self::Electronics],
+            Self::Turrets => &[Self::Weaponsmithing, Self::MetalRefining, Self::ElectricGrid],
             _ => &[],
         }
     }
@@ -200,6 +221,11 @@ impl Tech {
             Self::ShadeFarming => Some(Species::Gourd),
             _ => None,
         }
+    }
+
+    /// Il faut avoir eu un processeur en main pour comprendre comment il marche.
+    fn needs_cpu(self) -> bool {
+        matches!(self, Self::CpuAssembly | Self::Turrets)
     }
 
     /// Technologie à étudier pour construire ce bâtiment ; `None` s'il est connu dès l'atterrissage.
@@ -242,6 +268,9 @@ pub struct Research {
     /// Sujets suivants, dans l'ordre.
     #[serde(default)]
     queue: Vec<Topic>,
+    /// Un processeur a déjà été trouvé.
+    #[serde(default)]
+    pub cpu_found: bool,
 }
 
 impl Research {
@@ -297,9 +326,16 @@ impl Research {
         if let Some(t) = tech.after().iter().find(|t| !self.is_done(Topic::Tech(**t)) && self.place(Topic::Tech(**t)).is_none()) {
             return Some(format!("Etudiez d'abord : {}", t.name()));
         }
+        if tech.needs_cpu() && !self.cpu_found {
+            return Some("Trouvez d'abord un processeur (epaves)".into());
+        }
         tech.sample()
             .filter(|s| !self.has_sample(*s) && !self.knows(*s))
             .map(|s| format!("Trouvez d'abord : {}", s.provisional_name()))
+    }
+
+    pub fn has_tech(&self, tech: Tech) -> bool {
+        self.is_done(Topic::Tech(tech))
     }
 
     /// Le bâtiment est-il constructible ?
@@ -441,9 +477,11 @@ mod tests {
 
     #[test]
     fn turrets_need_weapons_and_power_first() {
-        let mut r = Research::default();
+        let mut r = Research { cpu_found: true, ..Research::default() };
         let tech = |t| Topic::Tech(t);
         let mut free = 0.0;
+        assert!(r.choose(tech(Tech::MetalRefining), &mut free));
+        r.advance(1000.0);
         assert!(!r.choose(tech(Tech::Turrets), &mut free));
         assert!(r.choose(tech(Tech::Weaponsmithing), &mut free) && !r.choose(tech(Tech::Turrets), &mut free));
         assert!(r.choose(tech(Tech::ElectricGrid), &mut free) && r.choose(tech(Tech::Turrets), &mut free));
@@ -458,6 +496,19 @@ mod tests {
         assert!(!r.allows(BuildingType::Turret));
         r.advance(1000.0);
         assert!(r.allows(BuildingType::Turret) && r.topic().is_none());
+    }
+
+    #[test]
+    fn processors_must_be_found_before_they_are_understood() {
+        let mut r = Research::default();
+        let mut free = 0.0;
+        for t in [Tech::Weaponsmithing, Tech::MetalRefining, Tech::ElectricGrid, Tech::Electronics] {
+            assert!(r.choose(Topic::Tech(t), &mut free));
+        }
+        assert!(!r.choose(Topic::Tech(Tech::Turrets), &mut free));
+        assert!(!r.choose(Topic::Tech(Tech::CpuAssembly), &mut free));
+        r.cpu_found = true;
+        assert!(r.choose(Topic::Tech(Tech::Turrets), &mut free));
     }
 
     #[test]

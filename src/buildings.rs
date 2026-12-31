@@ -126,7 +126,7 @@ pub fn deck(kind: BuildingType) -> Option<(Vec2, f32)> {
         BuildingType::Shelter => (2.0, 1.7, 0.16),
         BuildingType::Depot => (1.7, 1.7, 0.16),
         BuildingType::Room => (1.5, 1.5, 0.16),
-        BuildingType::Kitchen => (1.5, 1.2, 0.16),
+        BuildingType::Kitchen | BuildingType::Bench => (1.5, 1.2, 0.16),
         BuildingType::Workshop | BuildingType::Lab => (1.7, 1.3, 0.16),
         BuildingType::Medbay => (1.6, 1.4, 0.16),
         BuildingType::Leisure => (1.25, 1.25, 0.18),

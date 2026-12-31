@@ -107,7 +107,7 @@ impl Skills {
     }
 }
 
-/// Tâches que les colons choisissent seuls. L'ordre départage deux priorités égales.
+/// Tâches que les colons choisissent seuls. Leur ordre est celui des sauvegardes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Job {
     Heal,
@@ -118,10 +118,11 @@ pub enum Job {
     Gather,
     Mine,
     Study,
+    Craft,
 }
 
 impl Job {
-    pub const ALL: [Self; 8] = [Self::Heal, Self::Build, Self::Repair, Self::Cook, Self::Hunt, Self::Gather, Self::Mine, Self::Study];
+    pub const ALL: [Self; 9] = [Self::Heal, Self::Build, Self::Repair, Self::Cook, Self::Hunt, Self::Gather, Self::Mine, Self::Study, Self::Craft];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -133,19 +134,25 @@ impl Job {
             Self::Gather => "Cultiver",
             Self::Mine => "Extraire",
             Self::Study => "Etudier",
+            Self::Craft => "Fabriquer",
         }
     }
 
     pub fn skill(self) -> Skill {
         match self {
             Self::Heal => Skill::Medicine,
-            Self::Build | Self::Repair => Skill::Construction,
+            Self::Build | Self::Repair | Self::Craft => Skill::Construction,
             Self::Cook => Skill::Cooking,
             Self::Hunt => Skill::Combat,
             Self::Gather => Skill::Botany,
             Self::Mine => Skill::Mining,
             Self::Study => Skill::Science,
         }
+    }
+
+    /// À priorité égale, on fabrique juste après la cuisine, avant de cueillir ou d'extraire.
+    fn rank(self) -> usize {
+        if self == Self::Craft { Self::Cook as usize * 2 + 1 } else { self as usize * 2 }
     }
 }
 
@@ -179,7 +186,15 @@ impl Priority {
 
 /// Priorités dans l'ordre de `Job::ALL`.
 #[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Priorities(pub [Priority; 8]);
+#[serde(from = "Vec<Priority>")]
+pub struct Priorities(pub [Priority; 9]);
+
+/// Une tâche absente d'une ancienne sauvegarde prend la priorité normale.
+impl From<Vec<Priority>> for Priorities {
+    fn from(saved: Vec<Priority>) -> Self {
+        Self(std::array::from_fn(|i| saved.get(i).copied().unwrap_or(Priority::Normal)))
+    }
+}
 
 impl Priorities {
     pub fn get(&self, job: Job) -> Priority {
@@ -195,7 +210,7 @@ impl Priorities {
         Job::ALL
             .into_iter()
             .filter(|j| self.get(*j) != Priority::Never && available(*j))
-            .min_by_key(|j| self.get(*j) as u8)
+            .min_by_key(|j| (self.get(*j) as u8, j.rank()))
     }
 }
 
@@ -326,6 +341,16 @@ mod tests {
     }
 
     #[test]
+    fn priorities_saved_before_crafting_still_load() {
+        let p: Priorities = serde_json::from_str(r#"["High","Low","Low","Low","Low","Low","Low","Never"]"#).unwrap();
+        assert_eq!((p.get(Job::Heal), p.get(Job::Study), p.get(Job::Craft)), (High, Never, Normal));
+        // À égalité, la fabrication passe avant l'extraction mais après la cuisine
+        let p = Priorities([Normal; 9]);
+        assert_eq!(p.pick(|j| matches!(j, Job::Mine | Job::Craft)), Some(Job::Craft));
+        assert_eq!(p.pick(|j| matches!(j, Job::Cook | Job::Craft)), Some(Job::Cook));
+    }
+
+    #[test]
     fn practice_raises_the_level_up_to_the_maximum() {
         let mut s = Skills::new([0, 9, 0, 0, 0, 0, 0], [Interest::Neutral; 7]);
         let before = s.factor(Skill::Construction);
@@ -353,7 +378,7 @@ mod tests {
     #[test]
     fn highest_available_priority_wins_and_never_is_respected() {
         // Soigner, Construire, Reparer, Cuisiner, Chasser, Cultiver, Extraire, Etudier
-        let p = Priorities([Never, Low, Normal, Low, Low, High, High, Low]);
+        let p = Priorities([Never, Low, Normal, Low, Low, High, High, Low, Low]);
         assert_eq!(p.pick(|_| true), Some(Job::Gather), "a egalite, l'ordre des taches decide");
         assert_eq!(p.pick(|j| j != Job::Gather), Some(Job::Mine));
         assert_eq!(p.pick(|j| matches!(j, Job::Build | Job::Repair)), Some(Job::Repair));
@@ -363,11 +388,11 @@ mod tests {
 
     #[test]
     fn four_clicks_come_back_to_the_same_priority() {
-        let mut p = Priorities([Normal; 8]);
+        let mut p = Priorities([Normal; 9]);
         for _ in 0..4 {
             p.cycle(Job::Mine);
         }
-        assert_eq!(p, Priorities([Normal; 8]));
+        assert_eq!(p, Priorities([Normal; 9]));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! alertes à droite, fiche de sélection à gauche et étiquettes au-dessus des colons.
 use bevy::prelude::*;
 
+use crate::industry::Good;
 use crate::research::Tech;
 use crate::awakening::next_bonus;
 use crate::buildings::{BuildStatus, Building};
@@ -204,8 +205,8 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
             root.spawn(centered(Some(0.0), None)).with_children(|col| {
                 col.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(16.0), Val::Px(6.0)),
-                        column_gap: Val::Px(16.0),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                        column_gap: Val::Px(10.0),
                         ..default()
                     },
                     Interaction::default(),
@@ -214,7 +215,8 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                 ))
                 .with_children(|bar| {
                     for icon in [
-                        Icon::Scrap, Icon::Stone, Icon::Crystal, Icon::Water, Icon::Food, Icon::Meat, Icon::Meal, Icon::Medkit, Icon::Science,
+                        Icon::Scrap, Icon::Stone, Icon::Crystal, Icon::Alloy, Icon::Component, Icon::Cpu, Icon::Water, Icon::Food, Icon::Meat, Icon::Meal,
+                        Icon::Medkit, Icon::Science,
                     ] {
                         bar.spawn(Node {
                             width: Val::Px(34.0),
@@ -363,6 +365,12 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                                                 if n > 0.0 {
                                                     costs.spawn(image(icon, 15.0));
                                                     costs.spawn(text(format!("{n:.0}"), 12.0, TEXT_GOLD));
+                                                }
+                                            }
+                                            for (good, n) in Good::ALL.into_iter().zip(kind.goods_cost()) {
+                                                if n > 0 {
+                                                    costs.spawn(image(good.icon(), 15.0));
+                                                    costs.spawn(text(n.to_string(), 12.0, TEXT_GOLD));
                                                 }
                                             }
                                         });
@@ -711,6 +719,9 @@ fn update_hud_text(
                 Icon::Meat => stock(state.meat),
                 Icon::Meal => (state.pantry.total().to_string(), TEXT_MAIN),
                 Icon::Medkit => (state.meds.to_string(), TEXT_MAIN),
+                Icon::Alloy => (state.goods.get(Good::Alloy).to_string(), TEXT_MAIN),
+                Icon::Component => (state.goods.get(Good::Component).to_string(), TEXT_MAIN),
+                Icon::Cpu => (state.goods.get(Good::Cpu).to_string(), TEXT_MAIN),
                 _ => (format!("{:.0}", state.science), TEXT_MAIN),
             },
             HudText::Log(i) => (state.logs.get(i).cloned().unwrap_or_default(), if i == 0 { TEXT_MAIN } else { TEXT_MUTED }),
@@ -897,7 +908,7 @@ fn update_build_menu(
             BG_ACCENT
         } else if !state.research.allows(b.0) {
             Color::srgba(0.10, 0.10, 0.11, 0.72)
-        } else if !state.can_afford(b.0.cost()) {
+        } else if !state.can_build(b.0) {
             Color::srgba(0.30, 0.10, 0.08, 0.72)
         } else if *inter != Interaction::None {
             BG_BTN_HOVER
@@ -1046,6 +1057,9 @@ fn handle_context_actions(
                         state.scrap += scrap * 0.3;
                         state.stone += stone * 0.3;
                         state.crystal += crystal * 0.3;
+                        for (good, n) in Good::ALL.into_iter().zip(b.kind.goods_cost()) {
+                            state.goods.add(good, n * 3 / 10);
+                        }
                         state.log(format!("Ruines deblayees : {}.", b.kind.name()));
                         commands.entity(e).despawn_recursive();
                         continue;

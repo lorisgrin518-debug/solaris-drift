@@ -282,7 +282,7 @@ mod tests {
             .add_plugins(CrewPanelPlugin);
         let mut c = Colonist::new("Test", "Test", Vec3::ZERO);
         c.skills = Skills::new([4; 7], [Interest::Neutral, Interest::Neutral, Interest::Neutral, Interest::Incapable, Interest::Neutral, Interest::Neutral, Interest::Neutral]);
-        c.priorities = Priorities([Priority::High; 8]);
+        c.priorities = Priorities([Priority::High; 9]);
         let ent = app.world_mut().spawn(c).id();
         app.update();
 

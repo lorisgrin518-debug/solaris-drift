@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::expedition::Expeditions;
 use crate::food::Pantry;
+use crate::industry::Goods;
 use crate::research::{Research, Species, Tech, Topic};
 
 pub use crate::map::{ground_pos, height_at};
@@ -48,6 +49,8 @@ pub enum BuildingType {
     Room,
     Table,
     Leisure,
+    Furnace,
+    Bench,
 }
 
 /// Onglets du menu de construction.
@@ -79,7 +82,7 @@ impl BuildCategory {
             Self::Camp => &[Shelter, Room, Table, Leisure, Campfire, Depot],
             Self::Energy => &[Solar, Battery],
             Self::Supplies => &[Condenser, Field, Farm, Kitchen],
-            Self::Production => &[Workshop, Lab, Medbay, Collector],
+            Self::Production => &[Lab, Furnace, Bench, Workshop, Medbay, Collector],
             Self::Defense => &[Wall, Turret, Absorber],
         }
     }
@@ -108,6 +111,8 @@ impl BuildingType {
             Self::Room => "Chambre",
             Self::Table => "Table",
             Self::Leisure => "Coin detente",
+            Self::Furnace => "Four",
+            Self::Bench => "Etabli electronique",
         }
     }
 
@@ -133,6 +138,8 @@ impl BuildingType {
             Self::Table => "L'equipage vient y manger (moral +5)",
             Self::Leisure => "Jeux et musique aux heures de detente (moral +9)",
             Self::Field => "Un colon y seme et recolte la plante choisie",
+            Self::Furnace => "Un colon y change la ferraille en alliage (reglage dans Fabriquer)",
+            Self::Bench => "Un colon y assemble composants et processeurs (4W)",
         }
     }
 
@@ -140,16 +147,16 @@ impl BuildingType {
     pub fn cost(self) -> (f32, f32, f32, f32) {
         match self {
             Self::Solar => (12.0, 0.0, 4.0, 0.0),
-            Self::Battery => (15.0, 0.0, 8.0, 0.0),
+            Self::Battery => (0.0, 0.0, 4.0, 0.0),
             Self::Pylon => (6.0, 4.0, 0.0, 0.0),
             Self::Shelter => (15.0, 5.0, 0.0, 0.0),
             Self::Condenser => (20.0, 0.0, 3.0, 0.0),
             Self::Campfire => (0.0, 8.0, 0.0, 0.0),
             Self::Depot => (10.0, 10.0, 0.0, 0.0),
-            Self::Collector => (15.0, 0.0, 8.0, 0.0),
+            Self::Collector => (0.0, 0.0, 8.0, 0.0),
             Self::Wall => (0.0, 6.0, 0.0, 0.0),
-            Self::Turret => (20.0, 0.0, 10.0, 0.0),
-            Self::Absorber => (10.0, 0.0, 15.0, 0.0),
+            Self::Turret => (0.0, 0.0, 0.0, 0.0),
+            Self::Absorber => (0.0, 0.0, 15.0, 0.0),
             Self::Farm => (10.0, 0.0, 0.0, 10.0),
             Self::Kitchen => (12.0, 8.0, 0.0, 0.0),
             Self::Medbay => (16.0, 0.0, 4.0, 0.0),
@@ -159,6 +166,20 @@ impl BuildingType {
             Self::Room => (14.0, 8.0, 0.0, 0.0),
             Self::Table => (8.0, 4.0, 0.0, 0.0),
             Self::Leisure => (10.0, 0.0, 4.0, 0.0),
+            Self::Furnace => (5.0, 20.0, 0.0, 0.0),
+            Self::Bench => (0.0, 0.0, 4.0, 0.0),
+        }
+    }
+
+    /// Matériaux transformés, dans l'ordre de `Good::ALL` : alliages, composants, processeurs.
+    pub fn goods_cost(self) -> [u32; 3] {
+        match self {
+            Self::Bench => [10, 0, 0],
+            Self::Battery => [10, 2, 0],
+            Self::Collector => [10, 1, 0],
+            Self::Absorber => [10, 1, 0],
+            Self::Turret => [20, 0, 1],
+            _ => [0; 3],
         }
     }
 
@@ -168,7 +189,8 @@ impl BuildingType {
             Self::Depot => 150.0,
             Self::Shelter => 120.0,
             Self::Turret => 110.0,
-            Self::Workshop => 100.0,
+            Self::Workshop | Self::Bench => 100.0,
+            Self::Furnace => 140.0,
             Self::Medbay => 95.0,
             Self::Collector | Self::Battery => 90.0,
             Self::Kitchen | Self::Lab => 85.0,
@@ -193,7 +215,7 @@ impl BuildingType {
         match self {
             Self::Turret => 6.0,
             Self::Workshop | Self::Absorber => 5.0,
-            Self::Condenser | Self::Medbay => 4.0,
+            Self::Condenser | Self::Medbay | Self::Bench => 4.0,
             Self::Kitchen => 3.0,
             _ => 0.0,
         }
@@ -202,7 +224,8 @@ impl BuildingType {
     pub fn radius(self) -> f32 {
         match self {
             Self::Shelter | Self::Depot | Self::Farm | Self::Field => 2.0,
-            Self::Wall | Self::Workshop | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
+            Self::Furnace => 1.6,
+            Self::Wall | Self::Workshop | Self::Bench | Self::Medbay | Self::Lab | Self::Room | Self::Leisure => 1.7,
             Self::Solar | Self::Kitchen | Self::Collector => 1.5,
             Self::Pylon => 1.0,
             _ => 1.3,
@@ -256,6 +279,11 @@ pub struct ColonyState {
     pub food: f32,
     pub meat: f32,
     pub pantry: Pantry,
+    #[serde(default)]
+    pub goods: Goods,
+    /// Épaves vidées jusqu'ici.
+    #[serde(default)]
+    pub wrecks: u32,
     pub meds: u32,
     pub science: f32,
     pub power_gen: f32,
@@ -305,6 +333,8 @@ impl Default for ColonyState {
             food: 35.0,
             meat: 0.0,
             pantry: Pantry::default(),
+            goods: Goods::default(),
+            wrecks: 0,
             meds: 2,
             science: 0.0,
             power_gen: 18.0,
@@ -353,15 +383,19 @@ impl ColonyState {
         self.hour < 6.0 || self.hour > 20.0
     }
 
-    pub fn can_afford(&self, cost: (f32, f32, f32, f32)) -> bool {
-        self.scrap >= cost.0 && self.stone >= cost.1 && self.crystal >= cost.2 && self.water >= cost.3
+    pub fn can_build(&self, kind: BuildingType) -> bool {
+        let (scrap, stone, crystal, water) = kind.cost();
+        let raw = self.scrap >= scrap && self.stone >= stone && self.crystal >= crystal && self.water >= water;
+        raw && self.goods.covers(kind.goods_cost())
     }
 
-    pub fn pay(&mut self, cost: (f32, f32, f32, f32)) {
-        self.scrap -= cost.0;
-        self.stone -= cost.1;
-        self.crystal -= cost.2;
-        self.water -= cost.3;
+    pub fn pay_for(&mut self, kind: BuildingType) {
+        let (scrap, stone, crystal, water) = kind.cost();
+        self.scrap -= scrap;
+        self.stone -= stone;
+        self.crystal -= crystal;
+        self.water -= water;
+        self.goods.take(kind.goods_cost());
     }
 
     pub fn current_objective(&self) -> String {

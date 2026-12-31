@@ -97,6 +97,9 @@ pub enum Icon {
     Siren,
     Crew,
     Compass,
+    Alloy,
+    Component,
+    Cpu,
 }
 
 const ORANGE: Rgb = (236, 128, 52);
@@ -167,6 +170,29 @@ fn icon_shapes(icon: Icon) -> Vec<(Shape, Rgb)> {
             (Poly(vec![(0.42, 0.14), (0.58, 0.14), (0.58, 0.42), (0.84, 0.86), (0.16, 0.86), (0.42, 0.42)]), (206, 222, 236)),
             (Poly(vec![(0.34, 0.58), (0.66, 0.58), (0.80, 0.82), (0.20, 0.82)]), (158, 104, 224)),
             (Line((0.36, 0.13), (0.64, 0.13), 0.07), STEEL),
+        ],
+        Icon::Alloy => vec![
+            (Poly(vec![(0.06, 0.80), (0.16, 0.56), (0.44, 0.56), (0.54, 0.80)]), (150, 162, 176)),
+            (Poly(vec![(0.46, 0.80), (0.56, 0.56), (0.84, 0.56), (0.94, 0.80)]), (150, 162, 176)),
+            (Poly(vec![(0.26, 0.52), (0.36, 0.28), (0.64, 0.28), (0.74, 0.52)]), (206, 216, 226)),
+        ],
+        Icon::Component => vec![
+            (Poly(vec![(0.10, 0.22), (0.90, 0.22), (0.90, 0.80), (0.10, 0.80)]), (62, 142, 84)),
+            (Line((0.22, 0.66), (0.60, 0.66), 0.05), (222, 190, 96)),
+            (Line((0.60, 0.66), (0.60, 0.40), 0.05), (222, 190, 96)),
+            (Circle((0.78, 0.66), 0.07), (222, 190, 96)),
+            (Poly(vec![(0.22, 0.32), (0.48, 0.32), (0.48, 0.54), (0.22, 0.54)]), (34, 40, 48)),
+            (Circle((0.72, 0.38), 0.09), ORANGE),
+        ],
+        Icon::Cpu => vec![
+            (Line((0.32, 0.08), (0.32, 0.92), 0.06), (222, 190, 96)),
+            (Line((0.50, 0.08), (0.50, 0.92), 0.06), (222, 190, 96)),
+            (Line((0.68, 0.08), (0.68, 0.92), 0.06), (222, 190, 96)),
+            (Line((0.08, 0.32), (0.92, 0.32), 0.06), (222, 190, 96)),
+            (Line((0.08, 0.50), (0.92, 0.50), 0.06), (222, 190, 96)),
+            (Line((0.08, 0.68), (0.92, 0.68), 0.06), (222, 190, 96)),
+            (Poly(vec![(0.20, 0.20), (0.80, 0.20), (0.80, 0.80), (0.20, 0.80)]), (44, 50, 60)),
+            (Poly(vec![(0.36, 0.36), (0.64, 0.36), (0.64, 0.64), (0.36, 0.64)]), (64, 200, 196)),
         ],
         Icon::House => vec![
             (Poly(vec![(0.20, 0.48), (0.80, 0.48), (0.80, 0.88), (0.20, 0.88)]), ORANGE),
@@ -284,7 +310,8 @@ impl FromWorld for Icons {
         use Icon::*;
         let mut images = world.resource_mut::<Assets<Image>>();
         let all = [
-            Scrap, Stone, Crystal, Water, Food, Meat, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew, Compass,
+            Scrap, Stone, Crystal, Water, Food, Meat, Meal, Medkit, Science, House, Bolt, Sprout, Gear, Target, Hammer, Siren, Crew, Compass, Alloy,
+            Component, Cpu,
         ];
         Self {
             icons: all.into_iter().map(|i| (i, images.add(rasterize(64, &icon_shapes(i))))).collect(),
