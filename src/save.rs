@@ -325,6 +325,10 @@ fn restore_game(
         commands.entity(e).despawn_recursive();
     }
     *state = save.state;
+    if !state.tech_tree {
+        state.tech_tree = true;
+        state.research.learn_every_tech();
+    }
     let (current, timer, next_index) = save.dilemma;
     *dilemma = ActiveDilemma { current: current.and_then(|id| DILEMMAS.iter().find(|d| d.id == id).cloned()), timer, next_index };
 

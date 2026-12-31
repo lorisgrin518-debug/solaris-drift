@@ -719,6 +719,36 @@ mod tests {
     }
 
     #[test]
+    fn a_crew_studies_its_way_to_the_turret() {
+        use crate::research::{Tech, Topic};
+        use crate::state::BuildingType;
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut AlienNest>().iter_mut(world) {
+            n.alive = false;
+        }
+        world.spawn((Building::built(BuildingType::Lab), Transform::from_xyz(-8.0, 0.0, -8.0)));
+        let mut state = world.resource_mut::<ColonyState>();
+        assert!(!state.research.allows(BuildingType::Turret));
+        let mut free = 0.0;
+        for t in [Tech::Weaponsmithing, Tech::ElectricGrid, Tech::Turrets] {
+            assert!(state.research.choose(Topic::Tech(t), &mut free));
+        }
+        let mut days = 0;
+        while !app.world().resource::<ColonyState>().research.allows(BuildingType::Turret) {
+            days += 1;
+            assert!(days < 15, "les tourelles ne viennent jamais");
+            // On ne juge ici que la recherche, pas les vivres
+            let mut s = app.world_mut().resource_mut::<ColonyState>();
+            (s.food, s.water) = (60.0, 60.0);
+            run_hours(&mut app, 24.0);
+            println!("MES jour {days} file {:?}", app.world().resource::<ColonyState>().research.topic());
+        }
+        assert!(days >= 2, "trop rapide : {days} jours");
+    }
+
+    #[test]
     fn a_save_from_before_the_new_models_still_opens() {
         use crate::buildings::{BuildStatus, BuildingPart};
         use crate::state::BuildingType;
@@ -739,7 +769,7 @@ mod tests {
             b["parts"].as_array_mut().unwrap().truncate(3);
         }
         // Et d'avant le Réveil
-        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer"] {
+        for key in ["life", "life_rate", "life_stage", "stage_raid", "regrow_timer", "tech_tree"] {
             assert!(old["state"].as_object_mut().unwrap().remove(key).is_some());
         }
         std::fs::write(&path, old.to_string()).unwrap();
@@ -755,6 +785,8 @@ mod tests {
         let world = app.world_mut();
         let ruined: Vec<Entity> = world.query::<(Entity, &Building)>().iter(world).filter(|(_, b)| b.status == BuildStatus::Ruined).map(|(e, _)| e).collect();
         assert_eq!(ruined.len(), 1);
+        // Tout ce qui était constructible le reste
+        assert!(world.resource::<ColonyState>().research.allows(BuildingType::Turret));
         let mut parts = world.query::<&BuildingPart>();
         assert!(parts.iter(world).count() > 60);
         for p in parts.iter(world) {

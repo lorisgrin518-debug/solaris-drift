@@ -2,6 +2,7 @@
 //! alertes à droite, fiche de sélection à gauche et étiquettes au-dessus des colons.
 use bevy::prelude::*;
 
+use crate::research::Tech;
 use crate::awakening::next_bonus;
 use crate::buildings::{BuildStatus, Building};
 use crate::camera::RtsCamera;
@@ -105,6 +106,9 @@ struct WorldLabelBar(Entity);
 struct CategoryRow(BuildCategory);
 #[derive(Component)]
 struct BuildBtn(BuildingType);
+/// « A rechercher », sous un bâtiment encore inconnu.
+#[derive(Component)]
+struct LockLabel(BuildingType);
 #[derive(Component, Clone, Copy, PartialEq)]
 enum HudBtn {
     Speed(u8),
@@ -347,6 +351,9 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                                 ))
                                 .with_children(|b| {
                                     b.spawn(text(kind.name(), 13.0, Color::WHITE));
+                                    if Tech::for_building(kind).is_some() {
+                                        b.spawn((LockLabel(kind), text("A rechercher", 10.5, Color::srgb(1.0, 0.56, 0.46))));
+                                    }
                                     b.spawn(Node { column_gap: Val::Px(5.0), align_items: AlignItems::Center, ..default() })
                                         .with_children(|costs| {
                                             let (scrap, stone, crystal, water) = kind.cost();
@@ -684,7 +691,9 @@ fn update_hud_text(
             },
             HudText::Objective => (state.current_objective(), TEXT_GOLD),
             HudText::Hint => {
-                let hint = if let Some(k) = hovered {
+                let hint = if let Some((k, tech)) = hovered.and_then(|k| Tech::for_building(k).filter(|_| !state.research.allows(k)).map(|t| (k, t))) {
+                    format!("{} : a debloquer avec la recherche \"{}\"", k.name(), tech.name())
+                } else if let Some(k) = hovered {
                     format!("{} : {}", k.name(), k.desc())
                 } else if let Some(k) = sel.build_mode {
                     format!("{} : clic gauche au sol pour placer, clic droit pour annuler", k.name())
@@ -869,7 +878,14 @@ fn update_build_menu(
     mut rows: Query<(&CategoryRow, &mut Node)>,
     mut builds: Query<(&BuildBtn, &Interaction, &mut BackgroundColor), Without<HudBtn>>,
     mut btns: Query<(&HudBtn, &Interaction, &mut BackgroundColor), Without<BuildBtn>>,
+    mut locks: Query<(&LockLabel, &mut Node), Without<CategoryRow>>,
 ) {
+    for (lock, mut node) in &mut locks {
+        let display = if state.research.allows(lock.0) { Display::None } else { Display::Flex };
+        if node.display != display {
+            node.display = display;
+        }
+    }
     for (row, mut node) in &mut rows {
         let display = if sel.open_category == Some(row.0) { Display::Flex } else { Display::None };
         if node.display != display {
@@ -879,6 +895,8 @@ fn update_build_menu(
     for (b, inter, mut bg) in &mut builds {
         bg.set_if_neq(BackgroundColor(if sel.build_mode == Some(b.0) {
             BG_ACCENT
+        } else if !state.research.allows(b.0) {
+            Color::srgba(0.10, 0.10, 0.11, 0.72)
         } else if !state.can_afford(b.0.cost()) {
             Color::srgba(0.30, 0.10, 0.08, 0.72)
         } else if *inter != Interaction::None {
@@ -919,6 +937,11 @@ fn handle_hud_buttons(
 ) {
     for (inter, b) in &builds {
         if *inter == Interaction::Pressed {
+            if let Some(tech) = Tech::for_building(b.0).filter(|_| !state.research.allows(b.0)) {
+                state.log(format!("{} : etudiez d'abord \"{}\" au Bureau de recherche.", b.0.name(), tech.name()));
+                sel.build_mode = None;
+                continue;
+            }
             sel.build_mode = if sel.build_mode == Some(b.0) { None } else { Some(b.0) };
         }
     }

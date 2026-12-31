@@ -1065,6 +1065,10 @@ fn update_colonists(
                         state.log(format!("{} identifie : {} ! {}.", c.name, s.real_name(), s.finding()));
                     }
                     Some(Topic::Project(p)) => state.log(format!("Projet termine : {}. {}.", p.name(), p.effect())),
+                    Some(Topic::Tech(t)) => {
+                        let names: Vec<_> = t.unlocks().iter().map(|b| b.name()).collect();
+                        state.log(format!("Technologie acquise : {}. A construire : {}.", t.name(), names.join(", ")));
+                    }
                     None => {}
                 }
             }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::expedition::Expeditions;
 use crate::food::Pantry;
-use crate::research::{Research, Species};
+use crate::research::{Research, Species, Tech, Topic};
 
 pub use crate::map::{ground_pos, height_at};
 
@@ -240,6 +240,9 @@ pub struct ColonyState {
     pub life_rate: f32,
     #[serde(default)]
     pub life_stage: usize,
+    /// Faux dans les parties d'avant les technologies.
+    #[serde(default)]
+    pub tech_tree: bool,
     /// Assaut de palier annoncé : heures restantes et nombre de créatures.
     #[serde(default)]
     pub stage_raid: Option<(f32, usize)>,
@@ -291,6 +294,7 @@ impl Default for ColonyState {
             life: 0.0,
             life_rate: 0.0,
             life_stage: 0,
+            tech_tree: true,
             stage_raid: None,
             regrow_timer: 0.0,
             alert: false,
@@ -362,15 +366,17 @@ impl ColonyState {
 
     pub fn current_objective(&self) -> String {
         if self.monoliths_active >= 3 && !self.won {
-            format!("4. Relais actif ! Survivez encore {:.0}h jusqu'a l'arrivee des secours", self.relay_hours.ceil())
+            format!("5. Relais actif ! Survivez encore {:.0}h jusqu'a l'arrivee des secours", self.relay_hours.ceil())
         } else if self.won {
             "Equipage secouru. Khepri-IV est a vous !".into()
         } else if self.harvested_count < 2 {
             "1. Recolter des ressources (clic droit sur un filon ou laisser vos colons travailler)".into()
         } else if self.built_count < 1 {
-            "2. Construire un batiment (ouvrir une categorie en bas, choisir, puis clic gauche au sol)".into()
+            "2. Construire un Bureau de recherche (Production, puis clic gauche au sol)".into()
+        } else if !Tech::ALL.iter().any(|t| self.research.is_done(Topic::Tech(*t))) {
+            "3. Ouvrir Recherche et etudier une technologie pour debloquer des batiments".into()
         } else {
-            "3. Explorer la carte et activer les 3 Monolithes anciens (ou purger un nid)".into()
+            "4. Explorer la carte et activer les 3 Monolithes anciens (ou purger un nid)".into()
         }
     }
 }

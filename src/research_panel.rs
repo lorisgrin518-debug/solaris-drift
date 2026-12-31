@@ -1,10 +1,10 @@
-//! Fenêtre « Recherche » : espèces découvertes à gauche, projets à droite.
+//! Fenêtre « Recherche » : technologies à gauche, espèces découvertes au milieu, projets à droite.
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::buildings::Building;
 use crate::hud::CrewUi;
-use crate::research::{Project, Research, Species, Topic};
+use crate::research::{Project, Research, Species, Tech, Topic, MAX_QUEUE};
 use crate::state::{AppScreen, BuildingType, ColonyState, Selection};
 use crate::ui::{BG_BTN, BG_BTN_HOVER, BORDER_AMBER, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
 
@@ -25,6 +25,8 @@ struct Content {
     lab: bool,
     species: Vec<(Species, bool)>,
     projects: Vec<(Project, bool, bool)>,
+    /// Acquise, et ce qui manque pour l'étudier.
+    techs: Vec<(Tech, bool, Option<String>)>,
 }
 
 #[derive(Component)]
@@ -36,7 +38,7 @@ struct TopicState(Topic);
 #[derive(Component)]
 struct CloseBtn;
 
-const COLUMN: f32 = 370.0;
+const COLUMN: f32 = 345.0;
 
 fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (Text::new(value), TextFont { font_size: size, ..default() }, TextColor(color))
@@ -58,6 +60,7 @@ fn sync_panel(
     let content = Content {
         lab: buildings.iter().any(|b| b.kind == BuildingType::Lab && b.efficiency() > 0.0),
         species: Species::ALL.into_iter().filter(|s| r.has_sample(*s) || r.knows(*s)).map(|s| (s, r.knows(s))).collect(),
+        techs: Tech::ALL.into_iter().map(|t| (t, r.is_done(Topic::Tech(t)), r.missing(t))).collect(),
         projects: Project::ALL.into_iter().map(|p| (p, r.has(p), r.is_paid(p))).collect(),
     };
     for (e, root) in &existing {
@@ -69,7 +72,7 @@ fn sync_panel(
     if !open {
         return;
     }
-    let width = COLUMN * 2.0 + 14.0 + 32.0;
+    let width = COLUMN * 3.0 + 28.0 + 32.0;
     commands
         .spawn((
             ResearchRoot(content.clone()),
@@ -109,12 +112,20 @@ fn sync_panel(
                     });
                 });
             if content.lab {
-                p.spawn(text("Cliquez sur un sujet pour l'etudier. Sans choix, l'equipe prend le premier echantillon.", 11.5, TEXT_MUTED));
+                p.spawn(text("Cliquez pour etudier ou mettre a la suite (5 sujets au plus), recliquez pour retirer. Sans choix, l'equipe prend le premier echantillon.", 11.5, TEXT_MUTED));
             } else {
                 p.spawn(text("Il faut un Bureau de recherche (menu Production) pour etudier.", 12.0, Color::srgb(1.0, 0.56, 0.46)));
             }
             p.spawn(Node { column_gap: Val::Px(14.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
                 let column = Node { width: Val::Px(COLUMN), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() };
+                cols.spawn(column.clone()).with_children(|c| {
+                    c.spawn(text("Technologies (du temps de travail)", 13.0, TEXT_MAIN));
+                    for (tech, done, missing) in &content.techs {
+                        let names: Vec<_> = tech.unlocks().iter().map(|b| b.name()).collect();
+                        let detail = missing.clone().filter(|_| !done).unwrap_or_else(|| format!("Permet : {}", names.join(", ")));
+                        topic_row(c, Topic::Tech(*tech), *done, tech.name(), &detail);
+                    }
+                });
                 cols.spawn(column.clone()).with_children(|c| {
                     let known = content.species.iter().filter(|s| s.1).count();
                     c.spawn(text(format!("Especes identifiees : {known} / {}", Species::ALL.len()), 13.0, TEXT_MAIN));
@@ -174,7 +185,12 @@ fn state_label(r: &Research, topic: Topic) -> String {
     if r.topic() == Some(topic) {
         return format!("En cours {percent:.0}%");
     }
+    if let Some(n) = r.place(topic) {
+        return format!("En file ({})", n + 1);
+    }
     match topic {
+        Topic::Tech(t) if r.missing(t).is_some() => "Bloque".into(),
+        Topic::Tech(t) if percent == 0.0 => format!("{:.0}h", t.hours()),
         Topic::Project(p) if !r.is_paid(p) => format!("{:.0} Science", p.cost()),
         _ if percent > 0.0 => format!("Reprendre {percent:.0}%"),
         _ => "Etudier".into(),
@@ -188,7 +204,11 @@ fn update_rows(
 ) {
     let r = &state.research;
     for (btn, inter, mut bg, mut border) in &mut rows {
-        let affordable = !matches!(btn.0, Topic::Project(p) if !r.is_paid(p) && state.science < p.cost());
+        let affordable = match btn.0 {
+            Topic::Project(p) => r.is_paid(p) || state.science >= p.cost(),
+            Topic::Tech(t) => r.missing(t).is_none(),
+            Topic::Species(_) => true,
+        };
         bg.set_if_neq(BackgroundColor(if !affordable {
             Color::srgb(0.14, 0.11, 0.10)
         } else if *inter != Interaction::None {
@@ -215,8 +235,15 @@ fn handle_clicks(
     for (inter, btn) in &rows {
         if *inter == Interaction::Pressed {
             let state = &mut *state;
-            if !state.research.choose(btn.0, &mut state.science) {
-                state.log("Pas assez de Science pour ce projet.");
+            if state.research.place(btn.0).is_some() {
+                state.research.cancel(btn.0);
+            } else if !state.research.choose(btn.0, &mut state.science) {
+                let why = match btn.0 {
+                    Topic::Tech(t) if state.research.missing(t).is_some() => state.research.missing(t).unwrap_or_default(),
+                    Topic::Project(p) if !state.research.is_paid(p) && state.science < p.cost() => "Pas assez de Science pour ce projet.".into(),
+                    _ => format!("La file est pleine ({MAX_QUEUE} sujets)."),
+                };
+                state.log(why);
             }
         }
     }
@@ -258,7 +285,15 @@ mod tests {
         app.world_mut().resource_mut::<ColonyState>().science = 40.0;
         click(&mut app, project);
         let state = app.world().resource::<ColonyState>();
-        assert_eq!((state.research.topic(), state.science), (Some(project), 15.0));
+        assert_eq!((state.research.place(project), state.science), (Some(1), 15.0));
+        // Recliquer retire le sujet en cours : le suivant prend sa place
+        click(&mut app, Topic::Species(Species::Ember));
+        assert_eq!(app.world().resource::<ColonyState>().research.topic(), Some(project));
+        // Une technologie bloquée est refusée, une libre passe à la suite
+        click(&mut app, Topic::Tech(Tech::Turrets));
+        click(&mut app, Topic::Tech(Tech::Construction));
+        let r = &app.world().resource::<ColonyState>().research;
+        assert_eq!((r.place(Topic::Tech(Tech::Turrets)), r.place(Topic::Tech(Tech::Construction))), (None, Some(1)));
 
         app.world_mut().resource_mut::<Selection>().research_open = false;
         app.update();
