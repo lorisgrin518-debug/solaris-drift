@@ -208,7 +208,8 @@ struct Snapshot<'w, 's> {
 impl Snapshot<'_, '_> {
     fn take(&self) -> SaveGame {
         let mut sites: Vec<_> = self.buildings.iter().collect();
-        sites.sort_by_key(|(e, ..)| *e);
+        // Par emplacement : les numéros d'entité sont recyclés et changent d'une partie à l'autre
+        sites.sort_by(|(_, _, a, ..), (_, _, b, ..)| a.translation.x.total_cmp(&b.translation.x).then(a.translation.z.total_cmp(&b.translation.z)));
         let mut crew: Vec<_> = self.crew.iter().collect();
         crew.sort_by_key(|(_, c, _)| c.face);
         let travels = |e: Entity| self.state.expeditions.trip.as_ref().is_some_and(|t| t.team.contains(&e));

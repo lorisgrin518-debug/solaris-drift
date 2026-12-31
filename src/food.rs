@@ -2,7 +2,6 @@
 use bevy::prelude::*;
 
 use crate::buildings::{BuildStatus, Building};
-use crate::props::{rock_mesh, tuft_mesh};
 use crate::research::{Research, Species};
 use crate::state::{AppScreen, ColonyState};
 use crate::world::SharedMaterials;
@@ -165,7 +164,6 @@ struct FieldPlant {
 
 fn sync_field_plants(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
     shared: Res<SharedMaterials>,
     fields: Query<(Entity, &Field)>,
     mut plants: Query<(Entity, &FieldPlant, &mut Transform)>,
@@ -182,7 +180,7 @@ fn sync_field_plants(
     }
     for (field_ent, field) in &fields {
         let Some(crop) = field.planted.filter(|c| !shown.contains(&(field_ent, *c))) else { continue };
-        let parts = crop_parts(crop, &mut meshes, &shared);
+        let (name, size) = crop_look(crop);
         commands.entity(field_ent).with_children(|f| {
             for i in 0..12 {
                 let (row, col) = (i / 4, i % 4);
@@ -194,8 +192,8 @@ fn sync_field_plants(
                     Visibility::default(),
                 ))
                 .with_children(|p| {
-                    for (mesh, mat, tr) in &parts {
-                        p.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), *tr));
+                    for (mesh, mat, _) in shared.models.decor(name) {
+                        p.spawn((mesh, mat, Transform::from_scale(Vec3::splat(size))));
                     }
                 });
             }
@@ -203,47 +201,14 @@ fn sync_field_plants(
     }
 }
 
-type Part = (Handle<Mesh>, Handle<StandardMaterial>, Transform);
-
-fn crop_parts(crop: Crop, meshes: &mut Assets<Mesh>, s: &SharedMaterials) -> Vec<Part> {
-    let at = Transform::from_xyz;
+/// Modèle d'une culture mûre et sa taille dans le champ.
+fn crop_look(crop: Crop) -> (&'static str, f32) {
     match crop {
-        Crop::Cactus => vec![
-            (meshes.add(Capsule3d::new(0.16, 0.6)), s.cactus.clone(), at(0.0, 0.4, 0.0)),
-            (meshes.add(Capsule3d::new(0.09, 0.25)), s.cactus.clone(), at(0.24, 0.55, 0.0)),
-            (meshes.add(Sphere::new(0.08)), s.red.clone(), at(0.0, 0.88, 0.0)),
-        ],
-        Crop::Gourd => vec![
-            (meshes.add(Sphere::new(0.28)), s.gourd.clone(), at(0.0, 0.22, 0.0)),
-            (meshes.add(tuft_mesh(7, 0.36, 0.3, 3)), s.plant.clone(), at(0.0, 0.42, 0.0)),
-        ],
-        Crop::Ember => {
-            let mut parts = vec![(meshes.add(rock_mesh(0.32, 5)), s.palm_leaf.clone(), at(0.0, 0.3, 0.0))];
-            let berry = meshes.add(Sphere::new(0.07));
-            parts.extend((0..6).map(|i| {
-                let a = i as f32 * 1.05;
-                (berry.clone(), s.berry.clone(), at(a.cos() * 0.3, 0.32 + (i % 3) as f32 * 0.1, a.sin() * 0.3))
-            }));
-            parts
-        }
-        Crop::Aloe => {
-            let leaf = meshes.add(Cone::new(0.07, 0.6));
-            (0..8)
-                .map(|i| {
-                    let rot = Quat::from_rotation_y(i as f32 * 0.8) * Quat::from_rotation_z(if i < 5 { -0.9 } else { -0.35 });
-                    (leaf.clone(), s.aloe.clone(), Transform::from_translation(rot * Vec3::Y * 0.3).with_rotation(rot))
-                })
-                .collect()
-        }
-        Crop::Lily => {
-            let petal = meshes.add(Cone::new(0.09, 0.4));
-            let mut parts = vec![(meshes.add(Cylinder::new(0.03, 0.7)), s.plant.clone(), at(0.0, 0.35, 0.0))];
-            parts.extend((0..6).map(|i| {
-                let rot = Quat::from_rotation_y(i as f32 * 1.047) * Quat::from_rotation_z(-0.95);
-                (petal.clone(), s.petal.clone(), Transform::from_translation(Vec3::Y * 0.7 + rot * Vec3::Y * 0.2).with_rotation(rot))
-            }));
-            parts
-        }
+        Crop::Cactus => ("pousse", 1.0),
+        Crop::Gourd => ("courge2", 0.42),
+        Crop::Ember => ("braise1", 0.52),
+        Crop::Aloe => ("aloes2", 0.55),
+        Crop::Lily => ("lys3", 0.55),
     }
 }
 

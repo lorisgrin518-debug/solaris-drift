@@ -36,7 +36,7 @@ const LISTS: [(BuildingType, &str, &str); 20] = [
     (BuildingType::Table, "table", include_str!("../assets/batiments/Table.json")),
     (BuildingType::Leisure, "leisure", include_str!("../assets/batiments/Leisure.json")),
 ];
-const DECOR: [(&str, &str); 14] = [
+const DECOR: [(&str, &str); 39] = [
     ("epave", include_str!("../assets/decor/Epave.json")),
     ("mesa1", include_str!("../assets/decor/Mesa1.json")),
     ("mesa2", include_str!("../assets/decor/Mesa2.json")),
@@ -51,6 +51,39 @@ const DECOR: [(&str, &str); 14] = [
     ("ferraille1", include_str!("../assets/decor/Ferraille1.json")),
     ("ferraille2", include_str!("../assets/decor/Ferraille2.json")),
     ("ferraille3", include_str!("../assets/decor/Ferraille3.json")),
+    ("palmier1", include_str!("../assets/decor/Palmier1.json")),
+    ("palmier2", include_str!("../assets/decor/Palmier2.json")),
+    ("herbe1", include_str!("../assets/decor/Herbe1.json")),
+    ("herbe2", include_str!("../assets/decor/Herbe2.json")),
+    ("herbe3", include_str!("../assets/decor/Herbe3.json")),
+    ("herbe4", include_str!("../assets/decor/Herbe4.json")),
+    ("cristal1", include_str!("../assets/decor/Cristal1.json")),
+    ("cristal2", include_str!("../assets/decor/Cristal2.json")),
+    ("cristal3", include_str!("../assets/decor/Cristal3.json")),
+    ("courge1", include_str!("../assets/decor/Courge1.json")),
+    ("courge2", include_str!("../assets/decor/Courge2.json")),
+    ("courge3", include_str!("../assets/decor/Courge3.json")),
+    ("aloes1", include_str!("../assets/decor/Aloes1.json")),
+    ("aloes2", include_str!("../assets/decor/Aloes2.json")),
+    ("aloes3", include_str!("../assets/decor/Aloes3.json")),
+    ("lys1", include_str!("../assets/decor/Lys1.json")),
+    ("lys2", include_str!("../assets/decor/Lys2.json")),
+    ("lys3", include_str!("../assets/decor/Lys3.json")),
+    ("braise1", include_str!("../assets/decor/Braise1.json")),
+    ("braise2", include_str!("../assets/decor/Braise2.json")),
+    ("braise3", include_str!("../assets/decor/Braise3.json")),
+    ("nid", include_str!("../assets/decor/Nid.json")),
+    ("monolithe", include_str!("../assets/decor/Monolithe.json")),
+    ("anneau", include_str!("../assets/decor/Anneau.json")),
+    ("pousse", include_str!("../assets/decor/Pousse.json")),
+];
+/// Matières unies, teintées par les couleurs du modèle : (nom, lueur propre, rugosité, visible des deux côtés).
+const PLAIN: [(&str, [f32; 3], f32, bool); 5] = [
+    ("feuille", [0.0, 0.0, 0.0], 0.72, true),
+    ("petale", [0.10, 0.03, 0.28], 0.55, true),
+    ("gemme", [0.0, 0.16, 0.16], 0.10, false),
+    ("nid", [0.16, 0.01, 0.06], 0.28, false),
+    ("braise", [0.55, 0.10, 0.01], 0.35, false),
 ];
 const TEXTURES: [&str; 6] = ["bois", "tole", "acier", "toile", "pierre", "cellules"];
 
@@ -130,7 +163,7 @@ impl BuildingModels {
             raw.push(h.clone());
             h
         };
-        let textured: Vec<_> = TEXTURES
+        let mut looks: Vec<_> = TEXTURES
             .iter()
             .map(|name| {
                 let (metallic, perceptual_roughness) = match *name {
@@ -149,6 +182,15 @@ impl BuildingModels {
                 (*name, materials.add(look))
             })
             .collect();
+        looks.extend(PLAIN.map(|(name, [r, g, b], perceptual_roughness, both_sides)| {
+            let look = StandardMaterial {
+                emissive: LinearRgba::rgb(r, g, b),
+                perceptual_roughness,
+                cull_mode: (!both_sides).then_some(bevy::render::render_resource::Face::Back),
+                ..default()
+            };
+            (name, materials.add(look))
+        }));
         let flame = materials.add(StandardMaterial {
             base_color: LinearRgba::new(2.6, 1.9, 1.2, 0.92).into(),
             unlit: true,
@@ -161,7 +203,7 @@ impl BuildingModels {
             "cristal" => crystal.clone(),
             "lueur" => amber.clone(),
             "feu" => flame.clone(),
-            _ => textured.iter().find(|(n, _)| *n == name).expect("matiere inconnue").1.clone(),
+            _ => looks.iter().find(|(n, _)| *n == name).expect("matiere inconnue").1.clone(),
         };
         let read = |folder: &str, file: &str, list: &str| -> Vec<Piece> {
             let entries: Vec<Entry> = serde_json::from_str(list).expect("liste de pieces illisible");
@@ -289,7 +331,7 @@ mod tests {
             assert_eq!(meshes.len(), entries.len(), "{kind:?}");
             for (mesh, e) in meshes.iter().zip(&entries) {
                 assert_eq!(mesh["primitives"].as_array().unwrap().len(), e.mats.len(), "{kind:?}");
-                assert!(e.mats.iter().all(|m| TEXTURES.contains(&m.as_str()) || ["cristal", "lueur", "feu"].contains(&m.as_str())));
+                assert!(e.mats.iter().all(|m| TEXTURES.contains(&m.as_str()) || ["cristal", "lueur", "feu"].contains(&m.as_str()) || PLAIN.iter().any(|p| p.0 == m)));
             }
             // Le socle, en premier, ne tombe jamais
             assert!(entries[0].core && entries[1..].iter().all(|e| !e.core), "{kind:?}");

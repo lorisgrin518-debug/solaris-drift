@@ -11,14 +11,16 @@ def rz(a): return M.Rotation(a,4,'Z')
 def at(x,y,z): return M.Translation((x,y,z))
 # metres couverts par une repetition de texture
 SCALE=dict(bois=1.1,tole=1.6,acier=1.2,toile=1.3,pierre=1.5,cellules=.68)
+# matieres sans texture, ou la couleur vient seulement des sommets
+SOFT=('feuille','gemme','nid','petale','braise')
 CREAM=(.93,.86,.72); RED=(.80,.24,.17); TEAL=(.22,.52,.52); WOOD=(.80,.64,.48); DARK=(.46,.35,.27); PALE=(1.,.88,.72)
 HULL=(.90,.89,.86); ORANGE=(.93,.47,.16); RUST=(.68,.40,.26); STEEL=(.80,.82,.85); GUN=(.34,.35,.38); BASALT=(.50,.44,.42); SAND=(.95,.74,.52); OCHRE=(.86,.60,.26); GREEN=(.40,.50,.30)
 class Building:
     def __init__(s): s.pieces=[]
     def piece(s,core=False,move='',pivot=None): s.pieces.append(dict(core=core,move=move,pivot=pivot,tris=[])); return s
-    def add(s,bm,m,mat,tint,uv='box',jit=.07,angle=50,flat=False):
+    def add(s,bm,m,mat,tint,uv='box',jit=.07,angle=50,flat=False,nor=None):
         """Transforme une forme locale, calcule normales adoucies, UV et tangentes, puis la range dans la piece courante."""
-        k=1+R.uniform(-jit,jit); tint=tuple(c*k*(1+R.uniform(-jit,jit)*.25) for c in tint)
+        k=1+R.uniform(-jit,jit); tint=(lambda f: lambda p: tuple(c*k for c in f(p)))(tint) if callable(tint) else tuple(c*k*(1+R.uniform(-jit,jit)*.25) for c in tint)
         bmesh.ops.recalc_face_normals(bm,faces=bm.faces) if uv!='cloth' else None
         bmesh.ops.triangulate(bm,faces=bm.faces); bm.normal_update()
         off=(R.random(),R.random()); sc=1/SCALE.get(mat,1.); cos=math.cos(math.radians(angle)); n3=m.to_3x3().inverted().transposed()
@@ -48,7 +50,7 @@ class Building:
             tan=((p1-p0)*dv2-(p2-p0)*dv1)*(1 if det>=0 else -1) if abs(det)>1e-12 else n.orthogonal(); w=1. if det>=0 else -1.
             tri=[]
             for p,no,t in cs:
-                nn=(n3@no).normalized(); tt=m.to_3x3()@tan; tt=(tt-nn*tt.dot(nn)); tt=tt.normalized() if tt.length>1e-9 else nn.orthogonal().normalized()
+                nn=(V(nor(m@p)) if nor else n3@no).normalized(); tt=m.to_3x3()@tan; tt=(tt-nn*tt.dot(nn)); tt=tt.normalized() if tt.length>1e-9 else nn.orthogonal().normalized()
                 tri.append((m@p,nn,t,tt,w))
             if m.determinant()<0: tri.reverse()
             s.pieces[-1]['tris'].append((mat,tint,tri))
@@ -174,8 +176,8 @@ class Building:
                         if mat=='feu': f=min(1,max(0,q.y/.75)); c=(1,.62*(1-f)+.10*f,.16*(1-f)+.01*f)
                         elif mat in('lueur','cristal'): c=(1,1,1)
                         else:
-                            a=shade(co,no); dust=max(0,1-co.y/.55)*.35; up=max(0,no.y)**3*.16; d=min(.45,dust+up)
-                            lin=[(x if x<0 else x**2.2) for x in tint]; sand=(.80,.50,.27); c=[(l*(1-d)+sd*d*.9)*(a**1.25) for l,sd in zip(lin,sand)]
+                            soft=mat in SOFT; a=shade(co,no); a=.55+.45*a if soft else a; dust=0 if soft else max(0,1-co.y/.55)*.35; up=0 if soft else max(0,no.y)**3*.16; d=min(.45,dust+up)
+                            lin=[(x if x<0 else x**2.2) for x in (tint(co) if callable(tint) else tint)]; sand=(.80,.50,.27); c=[(l*(1-d)+sd*d*.9)*(a**1.25) for l,sd in zip(lin,sand)]
                         row=tuple(round(float(x),4) for x in (*q,*no,*uv,*tan,w,*c)); i=idx.get(row)
                         if i is None: i=idx[row]=len(rows); rows.append(row)
                         ind.append(i)
