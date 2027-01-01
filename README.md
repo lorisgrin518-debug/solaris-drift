@@ -52,9 +52,10 @@ cargo test
 ```
 
 ## Contrôles
-- **ZQSD / WASD / Flèches** : déplacer la caméra
-- **E / C** : pivoter la caméra · **Molette** : zoom
+- **Clic gauche + glisser**, **souris au bord de la fenêtre** ou **ZQSD / WASD / Flèches** : déplacer la caméra
+- **Clic droit + glisser** ou **E / C** : pivoter la caméra · **Molette** : zoom
 - **Clic gauche** : sélectionner (colon, bâtiment, ressource, nid, monolithe, animal) ou poser un bâtiment
 - **Clic droit** : ordonner au colon sélectionné (déplacer, récolter, attaquer un nid, activer un monolithe) ou annuler la construction
+- **R** : prendre le contrôle du colon sélectionné (il attend vos ordres) ou lui rendre son autonomie ; pendant la pose d'une clôture, la tourner
 - **Échap** : Menu Pause · **Espace** : pause rapide · **1 / 2 / 3** : vitesse (×1 / ×2 / ×4)
 - **I** : simuler un impact dynamique sur un bâtiment · **K** : déclencher un assaut test

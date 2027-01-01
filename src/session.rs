@@ -349,6 +349,46 @@ mod tests {
     }
 
     #[test]
+    fn a_controlled_colonist_waits_for_orders_until_released() {
+        use crate::colonists::ColonistOrder;
+        let mut app = before_the_heat(500.0);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut ResourceNode>().iter_mut(world) { n.marked = true; }
+        let mut teo = crew_member(world, "Teo Marsh");
+        teo.toggle_control();
+        let spot = crate::state::ground_pos(6.0, 5.0, 0.0);
+        teo.order = ColonistOrder::MoveTo(spot);
+        run_hours(&mut app, 2.0);
+        // Arrivé, il reste là, même quand l'alerte rappelle les autres à leur poste
+        for alert in [false, true] {
+            app.world_mut().resource_mut::<ColonyState>().alert = alert;
+            run_hours(&mut app, 3.0);
+            let world = app.world_mut();
+            let (c, t) = world.query::<(&Colonist, &Transform)>().iter(world).find(|(c, _)| c.name == "Teo Marsh").unwrap();
+            assert_eq!(c.status, "A vos ordres");
+            assert!(t.translation.distance(spot) < 2.0);
+        }
+        let world = app.world_mut();
+        world.resource_mut::<ColonyState>().alert = false;
+        crew_member(world, "Teo Marsh").toggle_control();
+        run_hours(&mut app, 1.0);
+        assert_ne!(crew_member(app.world_mut(), "Teo Marsh").status, "A vos ordres");
+    }
+
+    #[test]
+    fn a_controlled_colonist_still_eats_and_drinks() {
+        let mut app = before_the_heat(500.0);
+        let world = app.world_mut();
+        world.resource_mut::<ColonyState>().food = 200.0;
+        let mut teo = crew_member(world, "Teo Marsh");
+        teo.toggle_control();
+        (teo.water, teo.food) = (35.0, 35.0);
+        run_hours(&mut app, 24.0);
+        let teo = crew_member(app.world_mut(), "Teo Marsh");
+        assert!(teo.drafted && teo.water > 20.0 && teo.food > 10.0, "eau {} faim {}", teo.water, teo.food);
+    }
+
+    #[test]
     fn an_emergency_wakes_the_healer_at_night() {
         let mut app = before_the_heat(500.0);
         let world = app.world_mut();
@@ -884,6 +924,7 @@ mod tests {
         go_to(&mut app, AppScreen::Playing);
         app.init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
             .add_event::<bevy::input::mouse::MouseWheel>()
             .add_event::<bevy::input::mouse::MouseMotion>()
             .add_event::<WindowCreated>()

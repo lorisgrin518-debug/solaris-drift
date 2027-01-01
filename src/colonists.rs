@@ -72,6 +72,9 @@ pub struct Colonist {
     pub post: Vec3,
     #[serde(skip)]
     pub order: ColonistOrder,
+    /// Sous le contrôle du joueur : il attend ses ordres au lieu de choisir son travail.
+    #[serde(default)]
+    pub drafted: bool,
     #[serde(skip)]
     pub status: &'static str,
     pub weapon: WeaponKind,
@@ -155,6 +158,7 @@ impl Colonist {
             morale: 75.0,
             post,
             order: ColonistOrder::Auto,
+            drafted: false,
             status: "Pret",
             weapon: WeaponKind::Knife,
             armor: ArmorKind::Suit,
@@ -204,8 +208,23 @@ impl Colonist {
     pub fn depart(&mut self, trailhead: Vec3) {
         self.away = Away::Leaving(trailhead);
         self.order = ColonistOrder::Auto;
+        self.drafted = false;
         self.resting = false;
         self.set_job(None);
+    }
+
+    /// Le joueur prend le contrôle, ou rend au colon son autonomie. Renvoie le message à afficher.
+    pub fn toggle_control(&mut self) -> String {
+        if !self.is_alive() || self.away != Away::Here || self.mood.crisis().is_some() {
+            return format!("{} ne peut pas recevoir d'ordre.", self.name);
+        }
+        self.drafted = !self.drafted;
+        self.order = ColonistOrder::Auto;
+        if self.drafted {
+            format!("{} attend vos ordres : clic droit pour agir, R pour lui rendre son autonomie.", self.name)
+        } else {
+            format!("{} choisit de nouveau son travail.", self.name)
+        }
     }
 
     /// Les vivres emportés ont tenu, mais la route fatigue.
@@ -715,12 +734,12 @@ fn update_colonists(
     let can_care = !medbays.is_empty() || state.meds > 0;
     let patients: Vec<(Entity, Vec3, bool, bool)> = colonists
         .iter()
-        .filter(|(_, c, _)| c.needs_care() && (c.repose() != Repose::Up || state.alert || c.order != ColonistOrder::Auto))
+        .filter(|(_, c, _)| c.needs_care() && (c.repose() != Repose::Up || state.alert || c.drafted || c.order != ColonistOrder::Auto))
         .map(|(e, c, t)| (e, t.translation, c.repose() == Repose::Nursed, c.body.is_urgent() || c.health < 25.0))
         .collect();
     let keeps_bed = |c: &Colonist| c.body.bedridden() || (can_care && c.health < 50.0);
     let who = |fit: &dyn Fn(&Colonist) -> bool| -> Vec<Entity> {
-        colonists.iter().filter(|(_, c, _)| c.is_present() && c.heals() && fit(c)).map(|(e, ..)| e).collect()
+        colonists.iter().filter(|(_, c, _)| c.is_present() && !c.drafted && c.heals() && fit(c)).map(|(e, ..)| e).collect()
     };
     let mut healers = who(&|c| !keeps_bed(c));
     if healers.is_empty() {
@@ -847,7 +866,7 @@ fn update_colonists(
         let near_fire = campfires.iter().any(|p| p.distance(tr.translation) < 14.0);
         c.in_the_dark = night && !near_fire && !c.resting;
         let slot = c.schedule.at(state.hour);
-        let available = !state.alert && c.order == ColonistOrder::Auto;
+        let available = !state.alert && !c.drafted && c.order == ColonistOrder::Auto;
         let relaxing = available
             && !c.resting
             && (slot == Slot::Relax || (slot == Slot::Free && c.morale < MORALE_LOW));
@@ -903,6 +922,7 @@ fn update_colonists(
         // Un colon en crise n'écoute plus personne
         if let Some(crisis) = c.mood.crisis() {
             c.order = ColonistOrder::Auto;
+            c.drafted = false;
             c.resting = false;
             c.set_job(None);
             let here = tr.translation;
@@ -984,7 +1004,7 @@ fn update_colonists(
         }
 
         // Un tireur monte dans la tour libre la plus proche d'où il peut toucher la créature, ou qu'il doit garder en alerte
-        let on_guard = state.alert && c.order == ColonistOrder::Auto;
+        let on_guard = state.alert && !c.drafted && c.order == ColonistOrder::Auto;
         if (foe.is_some() || on_guard) && c.fit_to_fight() && !c.weapon.is_melee() {
             let sight = c.weapon.range() * c.mods().range * WATCH_SIGHT;
             let tower = towers
@@ -1122,7 +1142,7 @@ fn update_colonists(
         }
 
         // Mode Alerte 1 clic : retour immédiat au poste défensif
-        if state.alert {
+        if state.alert && !c.drafted {
             c.status = "Poste defensif";
             move_toward(&mut tr, c.post, 3.8 * spd_mult * dt, &mut c, &nav);
             continue;
@@ -1242,6 +1262,11 @@ fn update_colonists(
                 continue;
             }
             ColonistOrder::Auto => {}
+        }
+        if c.drafted {
+            c.status = "A vos ordres";
+            c.set_job(None);
+            continue;
         }
 
         // --- IA autonome à regroupement spatial ---

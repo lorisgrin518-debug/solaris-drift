@@ -707,7 +707,7 @@ fn update_hud_text(
                 } else if let Some(k) = sel.build_mode {
                     format!("{} : clic gauche au sol pour placer, clic droit pour annuler", k.name())
                 } else {
-                    "ZQSD : camera   E/C : pivoter   Molette : zoom   Clic droit : ordre au colon".into()
+                    "Glisser : camera   Droit + glisser : pivoter   Molette : zoom   Clic droit : ordre   R : controler".into()
                 };
                 (hint, TEXT_MAIN)
             }
@@ -771,7 +771,8 @@ fn update_selection_panel(
         Some(SelectedKind::Colonist(e)) => {
             if let Ok(c) = colonists.get(e) {
                 let order_lbl = match c.order {
-                    ColonistOrder::Auto => "Automatique",
+                    ColonistOrder::Auto if c.drafted => "MANUEL, il attend vos ordres",
+                    ColonistOrder::Auto => "AUTO, il choisit son travail",
                     ColonistOrder::MoveTo(_) => "Deplacement ordonne",
                     ColonistOrder::Harvest(_) => "Recolte ciblee",
                     ColonistOrder::AttackNest(_) => "Assaut sur nid",
@@ -788,12 +789,16 @@ fn update_selection_panel(
                     .collect();
                 let traits: Vec<_> = c.traits.iter().map(|t| format!("{} ({})", t.name(), t.desc())).collect();
                 info = format!(
-                    "COLON : {} ({}){}\nStatut : {} | Ordre : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nCorps : {}\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
+                    "COLON : {} ({}){}\nStatut : {}\nMode : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nCorps : {}\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
                     c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale, c.body.report(),
                     c.weapon.name(), c.armor.name(), skills.join(" | "), tastes, traits.join("\n")
                 );
-                show_action = Some("Mode Auto");
-                show_post = true;
+                show_action = c.is_present().then_some(match (c.drafted, c.order) {
+                    (true, _) => "Rendre autonome (R)",
+                    (_, ColonistOrder::Auto) => "Prendre le controle (R)",
+                    _ => "Annuler l'ordre",
+                });
+                show_post = c.is_present();
                 show_heal = c.is_present() && !c.body.asked && (c.body.is_ill() || c.health < 95.0);
             }
         }
@@ -1047,8 +1052,13 @@ fn handle_context_actions(
         match sel.selected {
             Some(SelectedKind::Colonist(e)) => {
                 if let Ok((mut c, _)) = colonists.get_mut(e) {
-                    c.order = ColonistOrder::Auto;
-                    state.log(format!("{} repasse en mode automatique.", c.name));
+                    if c.drafted || c.order == ColonistOrder::Auto {
+                        let told = c.toggle_control();
+                        state.log(told);
+                    } else {
+                        c.order = ColonistOrder::Auto;
+                        state.log(format!("Ordre annule : {} choisit de nouveau son travail.", c.name));
+                    }
                 }
             }
             Some(SelectedKind::Building(e)) => {
@@ -1111,6 +1121,7 @@ fn handle_context_actions(
         if let Some(SelectedKind::Colonist(e)) = sel.selected {
             if let Ok((mut c, _)) = colonists.get_mut(e) {
                 c.body.asked = true;
+                c.drafted = false;
                 c.order = ColonistOrder::Auto;
                 let name = c.name;
                 state.log(format!("{name} va au lit et attend un soigneur."));

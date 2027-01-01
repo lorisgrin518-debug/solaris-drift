@@ -143,6 +143,8 @@ fn spawn_main_menu(
                             "- Gerez vos 4 survivants apres le crash sur un desert hostile.\n\
                              - Clic gauche sur un colon (ou sur son portrait en haut) pour le selectionner.\n\
                              - Clic droit pour deplacer, recolter, attaquer un nid ou activer un monolithe.\n\
+                             - Touche R : prendre le controle du colon choisi, ou lui rendre son autonomie.\n\
+                             - Camera : glisser avec le clic gauche, ou souris au bord de l'ecran.\n\
                              - Construisez votre camp en bas de l'ecran et activez les 3 Monolithes anciens.",
                         ),
                         TextFont { font_size: 13.0, ..default() },

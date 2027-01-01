@@ -1,6 +1,6 @@
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::smaa::Smaa;
-use bevy::input::mouse::MouseWheel;
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseWheel};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
@@ -18,12 +18,14 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (setup_camera, setup_build_ghost))
+        app.init_resource::<Drag>()
+            .add_systems(Startup, (setup_camera, setup_build_ghost))
             .add_systems(Update, orbit_menu_camera.run_if(in_state(AppScreen::MainMenu)))
             .add_systems(Update, toggle_pause_key)
             .add_systems(
                 Update,
                 (control_camera, update_build_ghost, handle_shortcuts, handle_world_clicks)
+                    .chain()
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -35,6 +37,37 @@ pub struct RtsCamera {
     pub dist: f32,
     pub yaw: f32,
     pub pitch: f32,
+}
+
+/// Geste de souris en cours : un clic, ou un glissement qui déplace la vue.
+#[derive(Resource, Default)]
+struct Drag {
+    /// Bouton enfoncé sur le terrain, et non sur l'interface.
+    held: Option<MouseButton>,
+    /// Pixels parcourus depuis l'appui.
+    travel: f32,
+}
+
+/// En dessous, la main a juste tremblé : c'est un clic.
+const CLICK_SLACK: f32 = 6.0;
+/// Bande au bord de la fenêtre où la souris pousse la vue, en pixels.
+const EDGE: f32 = 12.0;
+
+impl Drag {
+    fn is_pulling(&self) -> bool {
+        self.travel > CLICK_SLACK
+    }
+
+    /// Bouton relâché sans avoir déplacé la vue.
+    fn clicked(&self, mouse: &ButtonInput<MouseButton>, button: MouseButton) -> bool {
+        self.held == Some(button) && mouse.just_released(button) && !self.is_pulling()
+    }
+}
+
+/// Direction poussée par une souris au bord de la fenêtre : x vers la droite, y vers le haut.
+fn edge_push(cursor: Vec2, size: Vec2) -> Vec2 {
+    let push = |at: f32, end: f32| if at < EDGE { -1.0 } else if at > end - EDGE { 1.0 } else { 0.0 };
+    Vec2::new(push(cursor.x, size.x), -push(cursor.y, size.y))
 }
 
 #[derive(Component)]
@@ -135,6 +168,12 @@ fn control_camera(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut scroll: EventReader<MouseWheel>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    windows: Query<&Window>,
+    ui: Query<&Interaction>,
+    sel: Res<Selection>,
+    mut drag: ResMut<Drag>,
     mut q: Query<(&mut RtsCamera, &mut Transform)>,
 ) {
     let Ok((mut cam, mut tr)) = q.get_single_mut() else { return };
@@ -149,6 +188,33 @@ fn control_camera(
     if keys.pressed(KeyCode::KeyE) { cam.yaw -= dt * 1.4; }
     if keys.pressed(KeyCode::KeyC) { cam.yaw += dt * 1.4; }
 
+    let on_ui = ui.iter().any(|i| *i != Interaction::None);
+    let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+    if let Some(button) = buttons.into_iter().find(|b| mouse.just_pressed(*b)) {
+        *drag = Drag { held: Some(button).filter(|_| !on_ui), travel: 0.0 };
+    }
+    let height = windows.get_single().map_or(840.0, |w| w.height());
+    if let Some(button) = drag.held.filter(|b| mouse.pressed(*b)) {
+        // Clic gauche en pleine construction : on pose, on ne tire pas la vue
+        if button != MouseButton::Left || sel.build_mode.is_none() {
+            drag.travel += motion.delta.length();
+        }
+        if drag.is_pulling() && button == MouseButton::Right {
+            cam.yaw -= motion.delta.x * 0.006;
+            cam.pitch = (cam.pitch + motion.delta.y * 0.004).clamp(0.35, 1.35);
+        } else if drag.is_pulling() {
+            // Le sol suit la main : un pixel à l'écran vaut cette distance au centre de la vue
+            let step = cam.dist * 2.0 * (std::f32::consts::FRAC_PI_8).tan() / height;
+            let forward = motion.delta.y * step / cam.pitch.sin();
+            cam.target += fwd * forward - right * motion.delta.x * step;
+        }
+    } else if let Some(w) = windows.get_single().ok().filter(|w| w.focused && !on_ui) {
+        if let Some(cursor) = w.cursor_position() {
+            let push = edge_push(cursor, Vec2::new(w.width(), w.height()));
+            mv += right * push.x + fwd * push.y;
+        }
+    }
+
     for ev in scroll.read() {
         cam.dist = (cam.dist * if ev.y > 0.0 { 0.9 } else { 1.1 }).clamp(12.0, 120.0);
     }
@@ -156,9 +222,9 @@ fn control_camera(
     if mv.length_squared() > 0.0 {
         let speed = cam.dist * 0.85 * dt;
         cam.target += mv.normalize() * speed;
-        cam.target.x = cam.target.x.clamp(-MAP_HALF, MAP_HALF);
-        cam.target.z = cam.target.z.clamp(-MAP_HALF, MAP_HALF);
     }
+    cam.target.x = cam.target.x.clamp(-MAP_HALF, MAP_HALF);
+    cam.target.z = cam.target.z.clamp(-MAP_HALF, MAP_HALF);
     cam.target.y = height_at(cam.target.x, cam.target.z);
 
     let offset = Vec3::new(
@@ -230,6 +296,7 @@ fn handle_shortcuts(
     mut dmg_ev: EventWriter<DamageBuildingEvent>,
     mut raid_ev: EventWriter<TriggerRaidEvent>,
     buildings: Query<(Entity, &Transform), With<Building>>,
+    mut colonists: Query<&mut Colonist>,
 ) {
     // Un dilemme fige le temps tant que le joueur n'a pas choisi
     if dilemma.current.is_some() { return; }
@@ -237,6 +304,13 @@ fn handle_shortcuts(
     if keys.just_pressed(KeyCode::Digit1) { state.paused = false; state.speed = 1.0; }
     if keys.just_pressed(KeyCode::Digit2) { state.paused = false; state.speed = 2.0; }
     if keys.just_pressed(KeyCode::Digit3) { state.paused = false; state.speed = 4.0; }
+    // Pendant la pose d'une clôture, R la fait tourner
+    if let (true, None, Some(SelectedKind::Colonist(e))) = (keys.just_pressed(KeyCode::KeyR), sel.build_mode, sel.selected) {
+        if let Ok(mut c) = colonists.get_mut(e) {
+            let told = c.toggle_control();
+            state.log(told);
+        }
+    }
     if keys.just_pressed(KeyCode::KeyI) {
         let target = match sel.selected {
             Some(SelectedKind::Building(e)) => buildings.get(e).ok(),
@@ -261,22 +335,24 @@ fn handle_world_clicks(
     shared: Res<SharedMaterials>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
     mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
-    buildings: Query<(Entity, &Transform), With<Building>>,
-    barriers: Query<(Entity, &Building, &Transform)>,
+    buildings: Query<(Entity, &Building, &Transform)>,
     mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
     nests: Query<(Entity, &Transform), With<AlienNest>>,
     monoliths: Query<(Entity, &Transform), With<Monolith>>,
     mut animals: Query<(Entity, &Transform, &mut PeacefulAnimal)>,
     ui_interactions: Query<&Interaction>,
+    mut drag: ResMut<Drag>,
 ) {
     if ui_interactions.iter().any(|i| *i != Interaction::None) { return; }
     let Some(hit) = ray_ground(&windows, &cams) else { return };
 
     // --- CLIC GAUCHE : poser bâtiment OU sélectionner ---
-    if mouse.just_pressed(MouseButton::Left) {
-        if let Some(kind) = sel.build_mode {
+    if let Some(kind) = sel.build_mode {
+        if mouse.just_pressed(MouseButton::Left) {
+            // Relâcher ce clic ne doit rien sélectionner
+            drag.held = None;
             let spot = sel.cursor_world.unwrap_or(hit);
-            let under = barriers
+            let under = buildings
                 .iter()
                 .find(|(_, b, t)| kind.is_barrier() && b.kind.is_barrier() && b.turn == sel.build_turn && t.translation.distance(spot) < 1.0)
                 .map(|(e, b, _)| (e, b.kind));
@@ -300,10 +376,10 @@ fn handle_world_clicks(
             }
             return;
         }
-
+    } else if drag.clicked(&mouse, MouseButton::Left) {
         if let Some((e, _, _)) = colonists.iter().filter(|(_, c, t)| c.is_present() && t.translation.distance(hit) < 2.6).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Colonist(e));
-        } else if let Some((e, _)) = buildings.iter().filter(|(_, t)| t.translation.distance(hit) < 3.6).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
+        } else if let Some((e, _)) = buildings.iter().map(|(e, _, t)| (e, t)).filter(|(_, t)| t.translation.distance(hit) < 3.6).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Building(e));
         } else if let Some((e, _)) = monoliths.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
             sel.selected = Some(SelectedKind::Monolith(e));
@@ -319,7 +395,7 @@ fn handle_world_clicks(
     }
 
     // --- CLIC DROIT : annuler construction OU donner un ordre au colon sélectionné ---
-    if mouse.just_pressed(MouseButton::Right) {
+    if drag.clicked(&mouse, MouseButton::Right) {
         if sel.build_mode.is_some() {
             sel.build_mode = None;
             return;
@@ -364,6 +440,59 @@ fn handle_world_clicks(
 mod tests {
     use super::*;
     use crate::state::DILEMMAS;
+
+    #[test]
+    fn the_mouse_pushes_the_view_only_at_the_very_edge() {
+        let size = Vec2::new(1440.0, 840.0);
+        assert_eq!(edge_push(size / 2.0, size), Vec2::ZERO);
+        assert_eq!(edge_push(Vec2::new(3.0, 400.0), size), -Vec2::X);
+        assert_eq!(edge_push(Vec2::new(1437.0, 2.0), size), Vec2::ONE);
+        assert_eq!(edge_push(Vec2::new(700.0, 838.0), size), -Vec2::Y);
+    }
+
+    /// Appuie, bouge la souris image après image, relâche. Renvoie la caméra et si c'était un clic.
+    fn gesture(button: MouseButton, moves: &[Vec2], building: bool) -> (Vec3, f32, bool) {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Drag>()
+            .init_resource::<Selection>()
+            .add_event::<MouseWheel>()
+            .add_systems(Update, control_camera);
+        if building {
+            app.world_mut().resource_mut::<Selection>().build_mode = Some(BuildingType::Solar);
+        }
+        app.world_mut().spawn((RtsCamera { target: Vec3::ZERO, dist: 40.0, yaw: 0.0, pitch: 0.8 }, Transform::default()));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(button);
+        for m in moves {
+            app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = *m;
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().clear();
+        }
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(button);
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ZERO;
+        app.update();
+        let clicked = app.world().resource::<Drag>().clicked(app.world().resource::<ButtonInput<MouseButton>>(), button);
+        let cam = app.world_mut().query::<&RtsCamera>().single(app.world());
+        (cam.target.with_y(0.0), cam.yaw, clicked)
+    }
+
+    #[test]
+    fn dragging_moves_or_turns_the_view_but_a_click_stays_a_click() {
+        let pull = [Vec2::new(40.0, 0.0); 3];
+        let (at, yaw, clicked) = gesture(MouseButton::Left, &pull, false);
+        assert!(at.x < -1.0 && at.z.abs() < 0.01 && yaw == 0.0 && !clicked, "le sol suit la main : {at}");
+        let (at, _, _) = gesture(MouseButton::Middle, &[Vec2::new(0.0, 40.0); 3], false);
+        assert!(at.z < -1.0 && at.x.abs() < 0.01, "{at}");
+        let (at, yaw, clicked) = gesture(MouseButton::Right, &pull, false);
+        assert!(at == Vec3::ZERO && yaw != 0.0 && !clicked);
+        for b in [MouseButton::Left, MouseButton::Right] {
+            assert_eq!(gesture(b, &[Vec2::new(1.0, 1.0); 2], false), (Vec3::ZERO, 0.0, true), "main qui tremble");
+        }
+        assert_eq!(gesture(MouseButton::Left, &pull, true).0, Vec3::ZERO, "on pose un batiment");
+    }
 
     fn press_space(with_dilemma: bool) -> bool {
         let mut app = App::new();
