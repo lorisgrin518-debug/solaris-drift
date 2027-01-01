@@ -1251,6 +1251,40 @@ mod tests {
         assert!(app.world().resource::<ColonyState>().harvested_count > 3);
     }
 
+    /// La réserve ne bouge pas pendant la récolte : elle augmente quand la caisse arrive au dépôt.
+    #[test]
+    fn a_harvest_is_carried_to_the_depot_before_it_counts() {
+        let mut app = headless_game();
+        go_to(&mut app, AppScreen::Playing);
+        let world = app.world_mut();
+        let (rock, at) = world.query::<(Entity, &ResourceNode, &Transform)>().iter(world).filter(|(_, n, _)| n.kind == crate::world::NodeKind::Stone).map(|(e, _, t)| (e, t.translation)).min_by(|a, b| a.1.length().total_cmp(&b.1.length())).unwrap();
+        let depot = world.query::<(&Building, &Transform)>().iter(world).find(|(b, _)| b.kind == crate::state::BuildingType::Depot).unwrap().1.translation;
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) {
+            c.priorities = crate::skills::Priorities([crate::skills::Priority::Never; 9]);
+        }
+        let mut teo = crew_member(world, "Teo Marsh");
+        teo.order = crate::colonists::ColonistOrder::Harvest(rock);
+        teo.drafted = true;
+        let start = world.resource::<ColonyState>().stone;
+        let (mut carried, mut stored_at) = (false, None);
+        for _ in 0..600 {
+            run_hours(&mut app, 0.02);
+            let world = app.world_mut();
+            let stone = world.resource::<ColonyState>().stone;
+            let (c, t) = world.query::<(&Colonist, &Transform)>().iter(world).find(|(c, _)| c.name == "Teo Marsh").unwrap();
+            carried |= c.status == "Rapporte" && c.load.stone >= 18.0;
+            if stone > start {
+                stored_at = Some((t.translation, stone - start));
+                break;
+            }
+        }
+        let (place, gain) = stored_at.expect("rien n'est arrive au depot");
+        assert!(carried && gain >= 18.0, "{carried} {gain}");
+        assert!(place.distance(depot) < 4.0 && at.distance(depot) > 4.0, "{place} {depot} {at}");
+        // L'ordre tient : il repart vers le même rocher
+        assert_eq!(crew_member(app.world_mut(), "Teo Marsh").order, crate::colonists::ColonistOrder::Harvest(rock));
+    }
+
     #[test]
     fn only_one_colonist_works_at_a_desk() {
         use crate::research::{Tech, Topic};

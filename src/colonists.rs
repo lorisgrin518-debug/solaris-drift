@@ -6,6 +6,7 @@ use crate::buildings::{BuildStatus, Building, BuildingPart, PERCH};
 use crate::fauna::{bring_down, HostileCreature, HostileKind, PeacefulAnimal};
 use crate::food::{cook, next_dish, Dish, Field};
 use crate::nav::{Nav, Route};
+use crate::haul::{Cargo, Load, UNLOAD};
 use crate::health::{slip_risk, Ailment, Body, Repose};
 use crate::heatwave::gives_shade;
 use crate::mood::{Cause, Crisis, Mood, MoodEvent};
@@ -123,6 +124,12 @@ pub struct Colonist {
     /// Se repose à l'ombre jusqu'à avoir refroidi.
     #[serde(default)]
     cooling: bool,
+    /// Récolte en main, pas encore dans la réserve.
+    #[serde(default)]
+    pub load: Load,
+    /// Secondes qui restent pour sortir du lit.
+    #[serde(skip)]
+    rising: f32,
     pub away: Away,
     /// Numéro du portrait.
     pub face: usize,
@@ -147,6 +154,8 @@ const MORALE_LOW: f32 = 50.0;
 /// Quantités mangées en une fois, faute de plat cuisiné.
 const RATION: f32 = 4.0;
 const RAW_MEAT: f32 = 3.0;
+/// Secondes pour se redresser et quitter son lit.
+const RISING: f32 = 1.8;
 
 impl Colonist {
     /// Colon en bonne santé, sans trait, de niveau moyen partout.
@@ -187,6 +196,8 @@ impl Colonist {
             route: Route::default(),
             sun: 0.0,
             cooling: false,
+            load: Load::default(),
+            rising: 0.0,
             away: Away::Here,
             face: 0,
         }
@@ -716,6 +727,7 @@ fn update_colonists(
     let usable = |kind: BuildingType| -> Vec<Vec3> {
         buildings.iter().filter(|(_, b, _)| b.kind == kind && b.efficiency() > 0.0).map(|(_, _, t)| t.translation).collect()
     };
+    let stocks = usable(BuildingType::Depot);
     let shelters: Vec<(Entity, Vec3)> = buildings
         .iter()
         .filter(|(_, b, _)| b.kind == BuildingType::Shelter && b.efficiency() > 0.0)
@@ -1179,10 +1191,41 @@ fn update_colonists(
             continue;
         }
 
+        // Le temps de se lever, sauf en cas d'alerte
+        if c.status.starts_with("Dort") || c.status.starts_with("Alite") {
+            c.status = "Se leve";
+            c.rising = RISING;
+        }
+        if c.status == "Se leve" && c.rising > 0.0 && !state.alert {
+            c.set_job(None);
+            c.rising -= dt;
+            continue;
+        }
+
         // Mode Alerte 1 clic : retour immédiat au poste défensif
         if state.alert && !c.drafted {
             c.status = "Poste defensif";
             move_toward(&mut tr, c.post, 3.8 * spd_mult * dt, &mut c, &nav);
+            continue;
+        }
+
+        // La récolte en main va d'abord au stock le plus proche ; un autre ordre du joueur passe avant
+        if !matches!(c.order, ColonistOrder::Auto | ColonistOrder::Harvest(_) | ColonistOrder::Work(..)) {
+            c.load.due = false;
+        } else if c.load.due {
+            c.set_job(None);
+            let stock = nearest_of(&stocks, tr.translation);
+            if let Some(stock) = stock.filter(|s| s.distance(tr.translation) > 2.6) {
+                c.status = "Rapporte";
+                c.load.unloading = 0.0;
+                move_toward(&mut tr, stock, 3.1 * spd_mult * dt, &mut c, &nav);
+                continue;
+            }
+            c.status = "Depose";
+            c.load.unloading += dt;
+            if stock.is_none() || c.load.unloading >= UNLOAD {
+                c.load.put_away(&mut state);
+            }
             continue;
         }
 
@@ -1386,7 +1429,13 @@ fn update_colonists(
         if wanted.is_some() && job.is_none() {
             c.order = ColonistOrder::Auto;
             c.set_job(None);
+            c.load.due = !c.load.is_empty();
             state.log(format!("{} n'a plus rien a faire ici et attend vos ordres.", c.name));
+            continue;
+        }
+        // Plus rien à récolter : on rapporte ce qu'on a avant de passer à autre chose
+        if !c.load.is_empty() && !matches!(job, Some(Job::Mine | Job::Gather | Job::Heal)) {
+            c.load.due = true;
             continue;
         }
         c.set_job(job);
@@ -1482,8 +1531,9 @@ fn update_colonists(
                         a.hit(damage, target_pos, tr.translation);
                         c.practice(Skill::Combat, 2.0, &mut state);
                         if a.hp <= 0.0 {
-                            state.meat += a.meat();
-                            state.log(format!("{} rapporte {:.0} viandes.", c.name, a.meat()));
+                            c.load.meat += a.meat();
+                            c.load.stow(Cargo::Meat, a.meat(), true);
+                            state.log(format!("{} a abattu la bete et rapporte {:.0} viandes.", c.name, a.meat()));
                             state.collect_sample(a.species);
                             bring_down(&mut commands, target);
                         }
@@ -1627,6 +1677,7 @@ fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32,
         state.life = (state.life - take * WILD_PLANT_COST).max(0.0);
     }
     // Tant que l'espèce n'est pas étudiée, on en rapporte surtout un échantillon
+    let units = take;
     let mut take = take;
     if let Some(species) = kind.species() {
         state.collect_sample(species);
@@ -1637,24 +1688,25 @@ fn collect(c: &mut Colonist, state: &mut ColonyState, kind: NodeKind, take: f32,
     }
     match kind {
         NodeKind::Scrap => {
-            state.scrap += take * c.mods().scrap;
+            c.load.scrap += take * c.mods().scrap;
             state.resonance += 0.4;
             if last {
                 search_wreck(state, rand::random());
             }
         }
-        NodeKind::Stone => { state.stone += take; state.resonance += 0.35; }
-        NodeKind::Crystal => { state.crystal += take; state.resonance += 1.2; }
-        NodeKind::Cactus => { state.water += take * 0.6; state.food += take * 0.6; }
-        NodeKind::Gourd => state.water += take * 1.4,
-        NodeKind::Ember => { state.food += take * 1.2; c.mood.remember(Cause::Berries); }
+        NodeKind::Stone => { c.load.stone += take; state.resonance += 0.35; }
+        NodeKind::Crystal => { c.load.crystal += take; state.resonance += 1.2; }
+        NodeKind::Cactus => { c.load.water += take * 0.6; c.load.food += take * 0.6; }
+        NodeKind::Gourd => c.load.water += take * 1.4,
+        NodeKind::Ember => { c.load.food += take * 1.2; c.mood.remember(Cause::Berries); }
         NodeKind::Lily => state.resonance -= take * 0.8,
         NodeKind::Aloe => if last {
-            state.meds += 1;
+            c.load.meds += 1;
             state.log(format!("{} prepare un kit medical avec l'aloes de verre.", c.name));
         },
     }
     state.resonance = state.resonance.clamp(0.0, 100.0);
+    c.load.stow(kind.into(), units, last);
 }
 
 /// Écarte doucement les colons qui se superposent.
@@ -1883,12 +1935,17 @@ mod tests {
         st.research = research_knowing(&[Species::Gourd, Species::Ember, Species::Aloe, Species::Lily]);
         st.resonance = 5.0;
         collect(&mut c, &mut st, NodeKind::Gourd, 5.0, false);
+        assert_eq!(st.water, water, "rien avant d'avoir rapporte");
+        c.load.put_away(&mut st);
         assert!(st.water > water && st.food == food);
         collect(&mut c, &mut st, NodeKind::Ember, 5.0, false);
+        c.load.put_away(&mut st);
         assert!(st.food > food && c.mood_target() > mood);
         collect(&mut c, &mut st, NodeKind::Aloe, 5.0, false);
+        c.load.put_away(&mut st);
         assert_eq!(st.meds, meds);
         collect(&mut c, &mut st, NodeKind::Aloe, 2.0, true);
+        c.load.put_away(&mut st);
         assert_eq!(st.meds, meds + 1);
         collect(&mut c, &mut st, NodeKind::Lily, 5.0, false);
         collect(&mut c, &mut st, NodeKind::Lily, 5.0, true);

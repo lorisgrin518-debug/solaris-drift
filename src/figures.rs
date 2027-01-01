@@ -5,9 +5,12 @@ use std::time::Duration;
 
 use bevy::animation::RepeatAnimation;
 use bevy::prelude::*;
+use bevy::render::mesh::skinning::SkinnedMesh;
+use bevy::render::view::NoFrustumCulling;
 
 use crate::buildings::{deck, Building};
 use crate::colonists::{profiles, Colonist, ColonistOrder, SHELTER_BEDS};
+use crate::haul::Cargo;
 use crate::state::{height_at, BuildingType, ColonyState, WeaponKind};
 use crate::world::{NodeKind, ResourceNode, SharedMaterials};
 
@@ -16,7 +19,7 @@ pub struct FiguresPlugin;
 impl Plugin for FiguresPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_figures)
-            .add_systems(Update, (dress, equip, link_players, choose, go_to_bed, pose, play, show_props).chain());
+            .add_systems(Update, (dress, equip, keep_whole, link_players, choose, go_to_bed, pose, play, show_props, hold_crates).chain());
     }
 }
 
@@ -36,8 +39,6 @@ enum Gesture {
     Sit,
     Fall,
     Talk,
-    /// Pose droite, couchée sur le dos par `pose`.
-    Sleep,
     /// Mouvements réels enregistrés (capture CMU), de la pioche à la boiterie.
     Mine,
     Dig,
@@ -45,9 +46,17 @@ enum Gesture {
     Cook,
     Drink,
     Limp,
+    /// Couché ; les deux suivants sont d'autres positions de sommeil.
+    Sleep,
+    Side,
+    Curl,
+    LieDown,
+    Rise,
+    SetDown,
+    Carry,
 }
 
-const CLIPS: [(Gesture, &str); 17] = [
+const CLIPS: [(Gesture, &str); 23] = [
     (Gesture::Idle, "Idle_Loop"),
     (Gesture::Walk, "Walk_Loop"),
     (Gesture::Run, "Jog_Fwd_Loop"),
@@ -58,16 +67,32 @@ const CLIPS: [(Gesture, &str); 17] = [
     (Gesture::Sit, "Sitting_Idle_Loop"),
     (Gesture::Fall, "Death01"),
     (Gesture::Talk, "Idle_Talking_Loop"),
-    (Gesture::Sleep, "Sommeil"),
     (Gesture::Mine, "Pioche"),
     (Gesture::Dig, "Creuser"),
     (Gesture::Gather, "Cueillette"),
     (Gesture::Cook, "Cuisine"),
     (Gesture::Drink, "Boire"),
     (Gesture::Limp, "Boite"),
+    (Gesture::Sleep, "Dos"),
+    (Gesture::Side, "Cote"),
+    (Gesture::Curl, "Boule"),
+    (Gesture::LieDown, "Allonge"),
+    (Gesture::Rise, "Releve"),
+    (Gesture::SetDown, "Depose"),
+    (Gesture::Carry, "Porte"),
 ];
 
 impl Gesture {
+    /// Dans le lit ou en train d'en sortir.
+    fn in_bed(self) -> bool {
+        matches!(self, Self::Sleep | Self::Rise)
+    }
+
+    /// Joué une seule fois, sans reprise.
+    fn once(self) -> bool {
+        matches!(self, Self::Fall | Self::LieDown | Self::Rise | Self::SetDown)
+    }
+
     fn clip(self) -> usize {
         CLIPS.iter().position(|(g, _)| *g == self).unwrap_or(0)
     }
@@ -105,8 +130,30 @@ struct Figure {
     gesture: Gesture,
     pace: f32,
     last: Vec3,
+    /// Secondes passées couché.
+    down: f32,
+    /// Décale les positions de sommeil d'un colon à l'autre.
+    style: usize,
     /// Bâtiment et place occupée pour dormir.
     bed: Option<(Entity, usize)>,
+}
+
+/// Secondes pour s'allonger avant de s'endormir.
+const LIE_DOWN: f32 = 2.9;
+/// Un dormeur change de position toutes les deux heures.
+const TURN_OVER: f32 = 2.0;
+
+impl Figure {
+    /// Mouvement à jouer : un colon couché s'allonge, puis change parfois de position.
+    fn shown(&self, hour: f32) -> Gesture {
+        if self.gesture != Gesture::Sleep {
+            return self.gesture;
+        }
+        if self.down < LIE_DOWN {
+            return Gesture::LieDown;
+        }
+        [Gesture::Sleep, Gesture::Side, Gesture::Curl][(self.style + (hour / TURN_OVER) as usize) % 3]
+    }
 }
 
 #[derive(Component)]
@@ -135,6 +182,7 @@ enum PropKind {
     Pistol,
     Rifle,
     Stool,
+    Crate(Cargo),
 }
 
 fn dress(
@@ -147,7 +195,7 @@ fn dress(
     for (owner, c, tr) in &fresh {
         commands.entity(owner).with_children(|p| {
             let mut body = p.spawn((
-                Figure { owner, gesture: Gesture::Idle, pace: 0.0, last: tr.translation, bed: None },
+                Figure { owner, gesture: Gesture::Idle, pace: 0.0, last: tr.translation, down: LIE_DOWN, style: c.face, bed: None },
                 SceneRoot(figures.scenes[c.face % FIGURES].clone()),
                 standing(),
             ));
@@ -172,7 +220,46 @@ fn standing() -> Transform {
 
 /// Sur le dos, la tête vers l'avant : le colon arrive face à son abri.
 fn lying() -> Transform {
-    Transform::from_xyz(0.0, 0.14, 0.3).with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+    Transform::from_xyz(0.0, 0.14, 0.3)
+}
+
+/// Le moteur croit un corps animé toujours debout : vu de près et couché, il en effacerait des morceaux.
+fn keep_whole(mut commands: Commands, skins: Query<Entity, Added<SkinnedMesh>>, parents: Query<&Parent>, figures: Query<(), With<Figure>>) {
+    for skin in &skins {
+        if parents.iter_ancestors(skin).any(|a| figures.contains(a)) {
+            commands.entity(skin).insert(NoFrustumCulling);
+        }
+    }
+}
+
+/// Une main, pour y tenir la caisse.
+#[derive(Component)]
+struct Hand(Entity);
+
+/// Secondes avant que la caisse touche le sol, où elle reste ensuite.
+const GROUNDED: f32 = 0.55;
+
+/// La caisse suit les deux mains, bien droite, puis reste par terre une fois posée.
+fn hold_crates(
+    figures: Query<(&Figure, &GlobalTransform)>,
+    crew: Query<&Colonist>,
+    hands: Query<(&Hand, &GlobalTransform)>,
+    mut props: Query<(&Prop, &mut Transform)>,
+) {
+    for (prop, mut at) in &mut props {
+        let PropKind::Crate(_) = prop.kind else { continue };
+        let Ok((f, body)) = figures.get(prop.figure) else { continue };
+        let put_down = f.gesture == Gesture::SetDown && crew.get(f.owner).is_ok_and(|c| c.load.unloading > GROUNDED);
+        if put_down || !matches!(f.gesture, Gesture::Carry | Gesture::SetDown) {
+            continue;
+        }
+        let back = body.affine().inverse();
+        let held: Vec<Vec3> = hands.iter().filter(|(h, _)| h.0 == prop.figure).map(|(_, t)| back.transform_point3(t.translation())).collect();
+        if let [a, b] = held[..] {
+            let mid = (a + b) / 2.0;
+            at.translation = Vec3::new(0.0, (mid.y + 0.08).max(0.13), mid.z + 0.07);
+        }
+    }
 }
 
 /// Accroche le sac au dos et les outils à la main droite dès que le squelette est chargé.
@@ -188,11 +275,18 @@ fn equip(
 ) {
     for (bone, name) in &bones {
         let back = name.as_str() == "spine_03";
-        if !back && name.as_str() != "hand_r" {
+        let left = name.as_str() == "hand_l";
+        if !back && !left && name.as_str() != "hand_r" {
             continue;
         }
         let Some(figure) = parents.iter_ancestors(bone).find(|a| figures.contains(*a)) else { continue };
         let Some(c) = figures.get(figure).ok().and_then(|f| crew.get(f.owner).ok()) else { continue };
+        if !back {
+            commands.entity(bone).insert(Hand(figure));
+        }
+        if left {
+            continue;
+        }
         if back {
             let suit = profiles().get(c.face).map_or(Color::WHITE, |p| p.suit);
             let roll = materials.add(StandardMaterial { base_color: suit, perceptual_roughness: 0.9, ..default() });
@@ -209,6 +303,37 @@ fn equip(
             ];
             // Penché pour suivre la courbe du dos
             let worn = Transform::from_xyz(0.0, 0.03, -0.165).with_rotation(Quat::from_rotation_x(0.22));
+            // Caisse tenue devant soi, avec ce qu'on rapporte sur le dessus
+            let mut color = |c: Color| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.9, ..default() });
+            let (leaf, flesh) = (color(Color::srgb(0.30, 0.52, 0.20)), color(Color::srgb(0.58, 0.20, 0.16)));
+            let wood = meshes.add(Cuboid::new(0.42, 0.24, 0.30));
+            let mut heap = |mat: &Handle<StandardMaterial>, size: Vec3| {
+                [(-0.11, 0.05, 0.3), (0.02, -0.04, 1.1), (0.12, 0.05, 2.0), (-0.03, 0.06, 2.7), (0.10, -0.06, 0.7), (-0.12, -0.06, 1.7)].map(|(x, z, a)| {
+                    let turn = Quat::from_euler(EulerRot::YXZ, a, a * 0.4, a * 0.3);
+                    (Mesh3d(meshes.add(Cuboid::from_size(size))), MeshMaterial3d(mat.clone()), Transform::from_xyz(x, 0.14, z).with_rotation(turn))
+                })
+            };
+            let crates = Cargo::ALL.map(|cargo| {
+                let goods = match cargo {
+                    Cargo::Scrap => heap(&shared.scrap, Vec3::new(0.17, 0.04, 0.10)),
+                    Cargo::Stone => heap(&shared.basalt, Vec3::new(0.13, 0.11, 0.12)),
+                    Cargo::Crystal => heap(&shared.crystal, Vec3::new(0.06, 0.20, 0.06)),
+                    Cargo::Plant => heap(&leaf, Vec3::new(0.14, 0.08, 0.10)),
+                    Cargo::Meat => heap(&flesh, Vec3::new(0.15, 0.08, 0.11)),
+                };
+                let case = (Mesh3d(wood.clone()), MeshMaterial3d(shared.wood.clone()), Transform::default());
+                (cargo, case, goods)
+            });
+            commands.entity(figure).with_children(|p| {
+                for (cargo, case, goods) in crates {
+                    p.spawn((Prop { figure, kind: PropKind::Crate(cargo) }, Transform::default(), Visibility::Hidden)).with_children(|p| {
+                        p.spawn(case);
+                        for piece in goods {
+                            p.spawn(piece);
+                        }
+                    });
+                }
+            });
             commands.entity(bone).with_children(|p| {
                 p.spawn((Prop { figure, kind: PropKind::Pack }, worn, Visibility::Inherited)).with_children(|p| {
                     for piece in pieces {
@@ -318,6 +443,12 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
     if !c.is_alive() {
         return Gesture::Fall;
     }
+    match c.status {
+        "Se leve" => return Gesture::Rise,
+        "Rapporte" => return Gesture::Carry,
+        "Depose" => return Gesture::SetDown,
+        _ => {}
+    }
     // `progress` n'avance qu'à pied d'œuvre : être bousculé par un voisin n'interrompt pas le geste
     let at_work = c.progress > 0.0 && !c.resting;
     if pace > 0.3 && !at_work && c.body.limps() {
@@ -382,6 +513,7 @@ fn choose(
             _ => false,
         };
         f.gesture = gesture_for(c, f.pace, mining);
+        f.down = if f.gesture == Gesture::Sleep { f.down + dt } else { 0.0 };
     }
 }
 
@@ -407,8 +539,12 @@ fn sleeping_place(kind: BuildingType, slot: usize) -> Option<Vec3> {
 
 /// Couche chacun dans son lit, ou par terre près de l'abri quand tous les lits sont pris.
 fn go_to_bed(crew: Query<(&Colonist, &Transform)>, sites: Query<(Entity, &Building, &Transform)>, mut figures: Query<&mut Figure>) {
-    let mut taken: Vec<(Entity, usize)> = figures.iter().filter(|f| f.gesture == Gesture::Sleep).filter_map(|f| f.bed).collect();
+    let mut taken: Vec<(Entity, usize)> = figures.iter().filter(|f| f.gesture.in_bed()).filter_map(|f| f.bed).collect();
     for mut f in &mut figures {
+        // On garde sa place le temps de se lever
+        if f.gesture == Gesture::Rise {
+            continue;
+        }
         if f.gesture != Gesture::Sleep {
             if f.bed.is_some() {
                 f.bed = None;
@@ -480,10 +616,10 @@ fn pose(
             }
             let owner = crew.get(f.owner).ok()?;
             let back = owner.rotation.inverse();
-            Some(Transform::from_translation(back * (feet - owner.translation)).with_rotation(back * lean * lying().rotation))
+            Some(Transform::from_translation(back * (feet - owner.translation)).with_rotation(back * lean))
         });
         let goal = match f.gesture {
-            Gesture::Sleep => in_bed.unwrap_or_else(lying),
+            g if g.in_bed() => in_bed.unwrap_or_else(lying),
             _ => {
                 // Sur un plancher surélevé, on marche dessus et non dans le sable en dessous
                 let mut up = standing();
@@ -508,13 +644,16 @@ fn play(
 ) {
     for (mut anim, mut player, mut fade) in &mut players {
         let Ok(f) = figures.get(anim.figure) else { continue };
-        let node = assets.nodes[f.gesture.clip()];
-        if anim.playing != Some(f.gesture) {
+        let gesture = f.shown(state.hour);
+        let node = assets.nodes[gesture.clip()];
+        if anim.playing != Some(gesture) {
             // Un mort retrouvé dans une sauvegarde est déjà au sol
             let already_down = anim.playing.is_none() && f.gesture == Gesture::Fall;
-            anim.playing = Some(f.gesture);
-            let active = fade.play(&mut player, node, Duration::from_millis(250));
-            if f.gesture == Gesture::Fall {
+            anim.playing = Some(gesture);
+            // On se retourne lentement dans son sommeil
+            let blend = if matches!(gesture, Gesture::Sleep | Gesture::Side | Gesture::Curl) { 1500 } else { 250 };
+            let active = fade.play(&mut player, node, Duration::from_millis(blend));
+            if gesture.once() {
                 active.set_repeat(RepeatAnimation::Never);
                 if already_down {
                     active.seek_to(FALL_SECS);
@@ -524,11 +663,14 @@ fn play(
             }
         }
         if let Some(active) = player.animation_mut(node) {
-            let rate = match f.gesture {
+            let rate = match gesture {
                 Gesture::Walk => f.pace / WALK_PACE,
                 Gesture::Run => f.pace / RUN_PACE,
                 Gesture::Limp => f.pace / LIMP_PACE,
-                Gesture::Sleep => 0.4,
+                Gesture::Carry => f.pace / WALK_PACE,
+                Gesture::Sleep | Gesture::Side | Gesture::Curl => 0.7,
+                Gesture::LieDown => 1.5,
+                Gesture::Rise => 2.0,
                 _ => 1.0,
             };
             active.set_speed(if state.paused { 0.0 } else { rate * state.speed });
@@ -555,7 +697,8 @@ fn show_props(figures: Query<&Figure>, crew: Query<&Colonist>, mut props: Query<
         let owner = crew.get(f.owner).ok();
         let weapon = owner.filter(|c| c.is_alive() && in_arms(c)).map(|c| c.weapon);
         let shown = match prop.kind {
-            PropKind::Pack => f.gesture != Gesture::Sleep,
+            PropKind::Pack => !f.gesture.in_bed(),
+            PropKind::Crate(cargo) => matches!(f.gesture, Gesture::Carry | Gesture::SetDown) && owner.is_some_and(|c| c.load.look == cargo),
             PropKind::Pick => f.gesture == Gesture::Mine,
             PropKind::Shovel => f.gesture == Gesture::Dig,
             PropKind::Hammer => f.gesture == Gesture::Kneel && owner.is_some_and(|c| c.status != "Soigne"),
@@ -640,6 +783,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sleeper_lies_down_first_then_turns_over_in_the_night() {
+        let mut f = Figure { owner: Entity::PLACEHOLDER, gesture: Gesture::Sleep, pace: 0.0, last: Vec3::ZERO, down: 0.0, style: 1, bed: None };
+        assert_eq!(f.shown(23.0), Gesture::LieDown);
+        f.down = LIE_DOWN;
+        let night: std::collections::HashSet<_> = [0.5, 2.5, 4.5].map(|h| f.shown(h).clip()).into();
+        assert_eq!(night.len(), 3);
+        assert_ne!(Figure { style: 2, ..f }.shown(0.5), Gesture::LieDown);
+    }
+
+    #[test]
     fn a_full_crew_finds_separate_places_to_sleep() {
         let spots: Vec<Vec3> = (0..).map_while(|i| sleeping_place(BuildingType::Shelter, i)).collect();
         assert!(spots.len() >= FIGURES - 1);
@@ -665,7 +818,7 @@ mod tests {
         c.status = "Recolte (ordre)";
         assert_eq!(gesture_for(&c, 0.0, true), Gesture::Mine);
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Gather);
-        for (status, gesture) in [("Boit", Gesture::Drink), ("Seme", Gesture::Dig), ("Cuisine", Gesture::Cook), ("Construit", Gesture::Kneel)] {
+        for (status, gesture) in [("Boit", Gesture::Drink), ("Seme", Gesture::Dig), ("Cuisine", Gesture::Cook), ("Rapporte", Gesture::Carry), ("Depose", Gesture::SetDown), ("Se leve", Gesture::Rise), ("Construit", Gesture::Kneel)] {
             c.status = status;
             assert_eq!(gesture_for(&c, 0.0, false), gesture, "{status}");
         }

@@ -799,6 +799,9 @@ fn update_selection_panel(
                     (_, ColonistOrder::Auto) => "Prendre le controle (R)",
                     _ => "Annuler l'ordre",
                 });
+                if !c.load.is_empty() {
+                    info.push_str(&format!("\nPorte : {}", c.load.describe()));
+                }
                 show_post = c.is_present();
                 show_heal = c.wants_care();
             }

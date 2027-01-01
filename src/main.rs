@@ -13,6 +13,7 @@ mod fauna;
 mod figures;
 mod food;
 mod food_ui;
+mod haul;
 mod health;
 mod heatwave;
 mod hud;
