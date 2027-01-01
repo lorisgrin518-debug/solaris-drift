@@ -587,6 +587,14 @@ pub enum SelectedKind {
     Animal(Entity),
 }
 
+impl SelectedKind {
+    pub fn entity(self) -> Entity {
+        match self {
+            Self::Colonist(e) | Self::Building(e) | Self::Resource(e) | Self::Nest(e) | Self::Monolith(e) | Self::Animal(e) => e,
+        }
+    }
+}
+
 /// Onglets du tableau d'équipage.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum CrewTab {
@@ -602,6 +610,8 @@ pub struct Selection {
     /// Orientation du prochain mur ou de la prochaine clôture.
     pub build_turn: f32,
     pub selected: Option<SelectedKind>,
+    /// Dernier colon sélectionné : le menu lui confie le travail.
+    pub leader: Option<Entity>,
     pub cursor_world: Option<Vec3>,
     pub crafting_open: bool,
     pub crew_open: bool,

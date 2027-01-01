@@ -10,11 +10,11 @@ use crate::camera::RtsCamera;
 use crate::colonists::{Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
 use crate::food::Field;
-use crate::food_ui::spawn_choices;
 use crate::icons::{Icon, Icons};
+use crate::menu::Act;
 use crate::skills::{Interest, Skill};
 use crate::state::{
-    AppScreen, BuildCategory, BuildingType, ColonyState, DamageBuildingEvent, SelectedKind, Selection, Weather,
+    AppScreen, BuildCategory, BuildingType, ColonyState, SelectedKind, Selection, Weather,
 };
 use crate::ui::{BG_ACCENT, BG_BTN, BG_BTN_HOVER, BORDER_AMBER, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED};
 use crate::world::{AlienNest, Monolith, ResourceNode};
@@ -318,7 +318,6 @@ fn setup_hud(mut commands: Commands, icons: Res<Icons>) {
                         row.spawn((HealBtn, button(Color::srgb(0.16, 0.56, 0.34)))).with_children(|b| {
                             b.spawn(text("Au lit et soins", 12.0, Color::WHITE));
                         });
-                        spawn_choices(row);
                     });
             });
 
@@ -801,7 +800,7 @@ fn update_selection_panel(
                     _ => "Annuler l'ordre",
                 });
                 show_post = c.is_present();
-                show_heal = c.is_present() && !c.body.asked && (c.body.is_ill() || c.health < 95.0);
+                show_heal = c.wants_care();
             }
         }
         Some(SelectedKind::Building(e)) => {
@@ -823,16 +822,14 @@ fn update_selection_panel(
                 if let Some(field) = field.filter(|_| b.status == BuildStatus::Built) {
                     info.push_str(&field.describe());
                 }
-                show_action = Some(if b.status == BuildStatus::Ruined { "Deblayer (recupere 30%)" } else { "Simuler un impact" });
             }
         }
         Some(SelectedKind::Resource(e)) => {
             if let Ok(rn) = nodes.get(e) {
                 info = format!(
-                    "RESSOURCE : {}\nQuantite restante : {:.0}\nMarque pour recolte : {}\n\nAstuce : selectionnez un colon et faites clic droit ici pour recolter immediatement.",
+                    "RESSOURCE : {}\nQuantite restante : {:.0}\nMarque pour recolte : {}",
                     rn.kind.label(&state.research), rn.amount, if rn.marked { "Oui" } else { "Non" }
                 );
-                show_action = Some(if rn.marked { "Annuler recolte" } else { "Marquer recolte" });
             }
         }
         Some(SelectedKind::Nest(e)) => {
@@ -859,9 +856,6 @@ fn update_selection_panel(
                     if a.tamed { "Apprivoise (camp)" } else { "Sauvage" },
                     if state.research.knows(a.species) { a.species.finding() } else { "Espece inconnue : a apprivoiser ou a chasser, puis a etudier au Bureau de recherche." }
                 );
-                if !a.tamed {
-                    show_action = Some("Apprivoiser (6 Rations)");
-                }
             }
         }
         None => {}
@@ -1025,10 +1019,7 @@ fn handle_crew_clicks(
 /// Une entité disparue (gisement épuisé, ruine déblayée) ne doit pas rester affichée.
 fn clear_dangling_selection(mut sel: ResMut<Selection>, entities: Query<()>) {
     let entity = match sel.selected {
-        Some(
-            SelectedKind::Colonist(e) | SelectedKind::Building(e) | SelectedKind::Resource(e)
-            | SelectedKind::Nest(e) | SelectedKind::Monolith(e) | SelectedKind::Animal(e),
-        ) => e,
+        Some(kind) => kind.entity(),
         None => return,
     };
     if !entities.contains(entity) {
@@ -1037,74 +1028,26 @@ fn clear_dangling_selection(mut sel: ResMut<Selection>, entities: Query<()>) {
 }
 
 fn handle_context_actions(
-    mut commands: Commands,
     sel: Res<Selection>,
     mut state: ResMut<ColonyState>,
-    mut dmg_ev: EventWriter<DamageBuildingEvent>,
+    mut acts: EventWriter<Act>,
     mut colonists: Query<(&mut Colonist, &Transform)>,
-    buildings: Query<(&Building, &Transform)>,
-    mut nodes: Query<&mut ResourceNode>,
-    mut animals: Query<&mut PeacefulAnimal>,
     act_q: Query<&Interaction, (Changed<Interaction>, With<ContextActionBtn>)>,
     post_q: Query<&Interaction, (Changed<Interaction>, With<SetPostBtn>)>,
     heal_q: Query<&Interaction, (Changed<Interaction>, With<HealBtn>)>,
 ) {
     for inter in &act_q {
         if *inter != Interaction::Pressed { continue; }
-        match sel.selected {
-            Some(SelectedKind::Colonist(e)) => {
-                if let Ok((mut c, _)) = colonists.get_mut(e) {
-                    if c.drafted || c.order == ColonistOrder::Auto {
-                        let told = c.toggle_control();
-                        state.log(told);
-                    } else {
-                        c.order = ColonistOrder::Auto;
-                        state.log(format!("Ordre annule : {} choisit de nouveau son travail.", c.name));
-                    }
+        if let Some(SelectedKind::Colonist(e)) = sel.selected {
+            if let Ok((mut c, _)) = colonists.get_mut(e) {
+                if c.drafted || c.order == ColonistOrder::Auto {
+                    let told = c.toggle_control();
+                    state.log(told);
+                } else {
+                    c.order = ColonistOrder::Auto;
+                    state.log(format!("Ordre annule : {} choisit de nouveau son travail.", c.name));
                 }
             }
-            Some(SelectedKind::Building(e)) => {
-                if let Ok((b, tr)) = buildings.get(e) {
-                    if b.status == BuildStatus::Ruined {
-                        let (scrap, stone, crystal, _) = b.kind.cost();
-                        state.scrap += scrap * 0.3;
-                        state.stone += stone * 0.3;
-                        state.crystal += crystal * 0.3;
-                        for (good, n) in Good::ALL.into_iter().zip(b.kind.goods_cost()) {
-                            state.goods.add(good, n * 3 / 10);
-                        }
-                        state.log(format!("Ruines deblayees : {}.", b.kind.name()));
-                        commands.entity(e).despawn_recursive();
-                        continue;
-                    }
-                    dmg_ev.send(DamageBuildingEvent {
-                        target: e,
-                        amount: 30.0,
-                        from: tr.translation + Vec3::new(3.0, 0.0, 1.0),
-                    });
-                }
-            }
-            Some(SelectedKind::Resource(e)) => {
-                if let Ok(mut rn) = nodes.get_mut(e) {
-                    rn.marked = !rn.marked;
-                    state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
-                }
-            }
-            Some(SelectedKind::Animal(e)) => {
-                if let Ok(mut a) = animals.get_mut(e) {
-                    if !a.tamed && state.food >= 6.0 {
-                        state.food -= 6.0;
-                        a.tamed = true;
-                        a.hunted = false;
-                        let name = state.research.name_of(a.species);
-                        state.log(format!("{name} apprivoise ! Il rejoint le camp."));
-                        state.collect_sample(a.species);
-                    } else if !a.tamed {
-                        state.log("Il faut 6 Rations pour apprivoiser cet animal.");
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
@@ -1121,16 +1064,7 @@ fn handle_context_actions(
     for inter in &heal_q {
         if *inter != Interaction::Pressed { continue; }
         if let Some(SelectedKind::Colonist(e)) = sel.selected {
-            if let Ok((mut c, _)) = colonists.get_mut(e) {
-                c.body.asked = true;
-                c.drafted = false;
-                c.order = ColonistOrder::Auto;
-                let name = c.name;
-                state.log(format!("{name} va au lit et attend un soigneur."));
-                if state.meds == 0 {
-                    state.log("Aucun Kit medical : fabriquez-en a l'Atelier, ou construisez une Infirmerie.");
-                }
-            }
+            acts.send(Act::Care(e));
         }
     }
 }

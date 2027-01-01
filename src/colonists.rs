@@ -224,6 +224,18 @@ impl Colonist {
         self.resting = false;
     }
 
+    /// Le joueur peut l'envoyer au lit : malade ou blessé, et pas déjà en attente de soins.
+    pub fn wants_care(&self) -> bool {
+        self.is_present() && !self.body.asked && (self.body.is_ill() || self.health < 95.0)
+    }
+
+    /// Va au lit et attend un soigneur, en reprenant son autonomie.
+    pub fn ask_care(&mut self) {
+        self.body.asked = true;
+        self.drafted = false;
+        self.order = ColonistOrder::Auto;
+    }
+
     /// Le joueur prend le contrôle, ou rend au colon son autonomie. Renvoie le message à afficher.
     pub fn toggle_control(&mut self) -> String {
         if !self.is_alive() || self.away != Away::Here || self.mood.crisis().is_some() {

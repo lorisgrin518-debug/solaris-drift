@@ -5,17 +5,21 @@ use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
-use crate::buildings::{spawn_building, BuildStatus, Building, snap_barrier};
-use crate::colonists::{Away, Colonist, ColonistOrder};
-use crate::fauna::PeacefulAnimal;
-use crate::skills::Job;
-use crate::state::{BuildingType, 
-    ground_pos, height_at, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
+use crate::buildings::{snap_barrier, spawn_building, Building};
+use crate::colonists::{Colonist, ColonistOrder};
+use crate::menu::{Act, Scene};
+use crate::pick::{take_aim, Aim};
+use crate::state::{
+    height_at, BuildingType, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
     SpawnVfxEvent, TriggerRaidEvent, MAP_HALF,
 };
-use crate::world::{AlienNest, Monolith, ResourceNode, SharedMaterials};
+use crate::world::SharedMaterials;
 
 pub struct CameraPlugin;
+
+/// Lecture de la souris et du clavier sur le terrain.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct WorldClicks;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
@@ -25,8 +29,9 @@ impl Plugin for CameraPlugin {
             .add_systems(Update, toggle_pause_key)
             .add_systems(
                 Update,
-                (control_camera, update_build_ghost, handle_shortcuts, handle_world_clicks)
+                (control_camera, take_aim, update_build_ghost, handle_shortcuts, handle_world_clicks)
                     .chain()
+                    .in_set(WorldClicks)
                     .run_if(in_state(AppScreen::Playing)),
             );
     }
@@ -237,27 +242,14 @@ fn control_camera(
     tr.look_at(cam.target, Vec3::Y);
 }
 
-fn ray_ground(windows: &Query<&Window>, cams: &Query<(&Camera, &GlobalTransform), With<RtsCamera>>) -> Option<Vec3> {
-    let win = windows.get_single().ok()?;
-    let cursor = win.cursor_position()?;
-    let (cam, cam_tr) = cams.get_single().ok()?;
-    let ray = cam.viewport_to_world(cam_tr, cursor).ok()?;
-    if ray.direction.y.abs() < 0.001 { return None; }
-    let t = (-1.5 - ray.origin.y) / ray.direction.y;
-    if t <= 0.0 { return None; }
-    let p = ray.origin + ray.direction * t;
-    Some(ground_pos(p.x, p.z, 0.0))
-}
-
 fn update_build_ghost(
-    windows: Query<&Window>,
-    cams: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
+    aim: Res<Aim>,
     keys: Res<ButtonInput<KeyCode>>,
     mut sel: ResMut<Selection>,
     buildings: Query<(&Building, &Transform), Without<BuildGhost>>,
     mut ghost: Query<(&mut Transform, &mut Visibility), With<BuildGhost>>,
 ) {
-    sel.cursor_world = ray_ground(&windows, &cams);
+    sel.cursor_world = aim.ground;
     let Ok((mut tr, mut vis)) = ghost.get_single_mut() else { return };
     if let (Some(kind), Some(pos)) = (sel.build_mode, sel.cursor_world) {
         tr.translation = pos + Vec3::Y * 0.15;
@@ -326,44 +318,22 @@ fn handle_shortcuts(
     }
 }
 
-/// Ce qu'un colon envoyé sur ce bâtiment peut y faire.
-fn work_at(b: &Building) -> Option<fn(Entity) -> ColonistOrder> {
-    use BuildingType::*;
-    Some(match b.status {
-        BuildStatus::Blueprint => |e| ColonistOrder::Work(Job::Build, e),
-        BuildStatus::Built if b.hp_ratio() < 0.92 => |e| ColonistOrder::Work(Job::Repair, e),
-        BuildStatus::Built => match b.kind {
-            Lab => |e| ColonistOrder::Work(Job::Study, e),
-            Kitchen => |e| ColonistOrder::Work(Job::Cook, e),
-            Field => |e| ColonistOrder::Work(Job::Gather, e),
-            Workshop | Furnace | Bench => |e| ColonistOrder::Work(Job::Craft, e),
-            Shelter | Room => |_| ColonistOrder::Sleep,
-            _ => return None,
-        },
-        _ => return None,
-    })
-}
-
 fn handle_world_clicks(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window>,
-    cams: Query<(&Camera, &GlobalTransform), With<RtsCamera>>,
+    aim: Res<Aim>,
+    scene: Scene,
+    mut acts: EventWriter<Act>,
     mut state: ResMut<ColonyState>,
     mut sel: ResMut<Selection>,
     shared: Res<SharedMaterials>,
     mut vfx_ev: EventWriter<SpawnVfxEvent>,
-    mut colonists: Query<(Entity, &mut Colonist, &Transform)>,
     buildings: Query<(Entity, &Building, &Transform)>,
-    mut nodes: Query<(Entity, &mut ResourceNode, &Transform)>,
-    nests: Query<(Entity, &Transform), With<AlienNest>>,
-    monoliths: Query<(Entity, &Transform), With<Monolith>>,
-    mut animals: Query<(Entity, &Transform, &mut PeacefulAnimal)>,
     ui_interactions: Query<&Interaction>,
     mut drag: ResMut<Drag>,
 ) {
     if ui_interactions.iter().any(|i| *i != Interaction::None) { return; }
-    let Some(hit) = ray_ground(&windows, &cams) else { return };
+    let Some(hit) = aim.ground else { return };
 
     // --- CLIC GAUCHE : poser bâtiment OU sélectionner ---
     if let Some(kind) = sel.build_mode {
@@ -396,21 +366,7 @@ fn handle_world_clicks(
             return;
         }
     } else if drag.clicked(&mouse, MouseButton::Left) {
-        if let Some((e, _, _)) = colonists.iter().filter(|(_, c, t)| c.is_present() && t.translation.distance(hit) < 2.6).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Colonist(e));
-        } else if let Some((e, _)) = buildings.iter().map(|(e, _, t)| (e, t)).filter(|(_, t)| t.translation.distance(hit) < 3.6).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Building(e));
-        } else if let Some((e, _)) = monoliths.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Monolith(e));
-        } else if let Some((e, _)) = nests.iter().filter(|(_, t)| t.translation.distance(hit) < 4.5).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Nest(e));
-        } else if let Some((e, _, _)) = animals.iter().filter(|(_, t, _)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.1.translation.distance(hit).total_cmp(&b.1.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Animal(e));
-        } else if let Some((e, _, _)) = nodes.iter().filter(|(_, _, t)| t.translation.distance(hit) < 3.0).min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit))) {
-            sel.selected = Some(SelectedKind::Resource(e));
-        } else {
-            sel.selected = None;
-        }
+        sel.selected = aim.target;
     }
 
     // --- CLIC DROIT : annuler construction OU donner un ordre au colon sélectionné ---
@@ -419,64 +375,21 @@ fn handle_world_clicks(
             sel.build_mode = None;
             return;
         }
-        if let Some(SelectedKind::Colonist(c_ent)) = sel.selected {
-            let patient = colonists
-                .iter()
-                .find(|(e, c, t)| *e != c_ent && c.is_present() && c.needs_care() && t.translation.distance(hit) < 2.2)
-                .map(|(e, ..)| e);
-            let site = buildings
-                .iter()
-                .filter(|(_, b, t)| t.translation.with_y(0.0).distance(hit.with_y(0.0)) < b.kind.radius() + 0.4)
-                .min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit)))
-                .and_then(|(e, b, _)| work_at(b).map(|order| order(e)));
-            if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
-                if !col.is_alive() {
-                    state.log(format!("{} est decede(e) et ne peut plus recevoir d'ordre.", col.name));
-                    return;
-                }
-                if col.away != Away::Here {
-                    state.log(format!("{} est en expedition.", col.name));
-                    return;
-                }
-                if col.mood.crisis().is_some() {
-                    state.log(format!("{} est en crise et n'ecoute personne.", col.name));
-                    return;
-                }
+        let orders = aim.target.map_or(Vec::new(), |t| scene.orders(t));
+        match (sel.selected, aim.target) {
+            (Some(SelectedKind::Colonist(who)), target) => {
                 vfx_ev.send(SpawnVfxEvent::MovePing { pos: hit });
-                // Une tâche dont il est incapable est refusée, sans interrompre ce qu'il fait
-                let task = patient.map(|e| ColonistOrder::Work(Job::Heal, e)).or(site);
-                if let Some(ColonistOrder::Work(job, _)) = task.filter(|t| matches!(t, ColonistOrder::Work(job, _) if !col.skills.can(job.skill()))) {
-                    state.log(format!("{} en est incapable ({}).", col.name, job.skill().name()));
-                    return;
-                }
-                if let Some((m_ent, _)) = monoliths.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
-                    col.obey(ColonistOrder::ActivateMonolith(m_ent));
-                    state.log(format!("{} se dirige vers le Monolithe.", col.name));
-                } else if let Some((n_ent, _)) = nests.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
-                    col.obey(ColonistOrder::AttackNest(n_ent));
-                    state.log(format!("{} attaque le Nid cristallin !", col.name));
-                } else if let Some(order) = task {
-                    col.obey(order);
-                } else if let Some((r_ent, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
-                    rn.marked = true;
-                    col.obey(ColonistOrder::Harvest(r_ent));
-                    state.log(format!("{} va recolter ce gisement.", col.name));
-                } else if let Some((a_ent, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
-                    if !a.hunted {
-                        state.log(a.toggle_hunt());
-                    }
-                    if a.hunted && col.skills.can(Job::Hunt.skill()) {
-                        col.obey(ColonistOrder::Work(Job::Hunt, a_ent));
-                    }
-                } else {
-                    col.obey(ColonistOrder::MoveTo(hit));
-                }
+                // Cliquer sur soi-même, même blessé, ne fait que rester là
+                let order = orders.first().filter(|_| target != sel.selected).map_or(ColonistOrder::MoveTo(hit), |(_, o)| *o);
+                acts.send(Act::Send(who, order));
             }
-        } else if let Some((_, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
-            rn.marked = !rn.marked;
-            state.log(if rn.marked { "Gisement marque pour recolte." } else { "Recolte annulee." });
-        } else if let Some((_, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
-            state.log(a.toggle_hunt());
+            (_, Some(SelectedKind::Resource(e))) => {
+                acts.send(Act::Mark(e));
+            }
+            (_, Some(SelectedKind::Animal(e))) => {
+                acts.send(Act::Hunt(e));
+            }
+            _ => {}
         }
     }
 }

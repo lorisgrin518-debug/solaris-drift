@@ -961,7 +961,8 @@ mod tests {
             .add_event::<WindowResized>()
             .add_event::<WindowScaleFactorChanged>()
             .init_resource::<bevy::render::camera::ManualTextureViews>()
-            .add_plugins(CameraPlugin);
+            .init_resource::<crate::pick::Aim>()
+            .add_plugins((CameraPlugin, crate::menu::MenuPlugin));
         let world = app.world_mut();
         world.resource_mut::<ColonyState>().scrap = 100.0;
         world.resource_mut::<Selection>().build_mode = Some(BuildingType::Fence);
@@ -969,9 +970,8 @@ mod tests {
         world.spawn((
             Camera::default(),
             PerspectiveProjection::default(),
-            GlobalTransform::from(Transform::from_xyz(0.0, 40.0, 20.0).looking_at(Vec3::new(0.0, 0.0, 20.0), Vec3::NEG_Z)),
             Transform::default(),
-            RtsCamera { target: Vec3::ZERO, dist: 40.0, yaw: 0.0, pitch: 1.0 },
+            RtsCamera { target: Vec3::new(0.0, 0.0, 20.0), dist: 40.0, yaw: 0.0, pitch: std::f32::consts::FRAC_PI_2 - 0.001 },
         ));
         world.run_system_once(bevy::render::camera::camera_system::<PerspectiveProjection>).unwrap();
         world.spawn((BuildGhost, Transform::default(), Visibility::Hidden));
@@ -1013,6 +1013,37 @@ mod tests {
         let of = |world: &mut World, kind: BuildingType| world.query::<&Building>().iter(world).filter(|b| b.kind == kind).map(|b| b.turn).collect::<Vec<_>>();
         assert_eq!((of(world, BuildingType::Fence).len(), of(world, BuildingType::Gate)), (2, vec![0.0]));
         assert_eq!(world.resource::<ColonyState>().scrap, 83.0);
+
+        // Un clic sur un colon le choisit, un clic droit sur un chantier l'y envoie
+        let (worker, site) = (Vec3::new(6.0, 0.0, 26.0), Vec3::new(-6.0, 0.0, 26.0));
+        let teo = world.query_filtered::<Entity, With<Colonist>>().iter(world).next().unwrap();
+        world.get_mut::<Transform>(teo).unwrap().translation = crate::state::ground_pos(worker.x, worker.z, 0.0);
+        let plan = Building { status: crate::buildings::BuildStatus::Blueprint, ..Building::built(BuildingType::Lab) };
+        let lab = world.spawn((plan, Transform::from_translation(crate::state::ground_pos(site.x, site.z, 0.0)))).id();
+        world.resource_mut::<Selection>().build_mode = None;
+        world.resource_mut::<ColonyState>().paused = true;
+        world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        let mut click = |at: Vec3, button: MouseButton| {
+            let world = app.world_mut();
+            let (cam, tr) = world.query_filtered::<(&Camera, &Transform), With<RtsCamera>>().single(world);
+            let pixel = cam.world_to_viewport(&GlobalTransform::from(*tr), crate::state::ground_pos(at.x, at.z, 0.9)).unwrap();
+            world.get_mut::<Window>(window).unwrap().set_cursor_position(Some(pixel));
+            world.resource_mut::<ButtonInput<MouseButton>>().press(button);
+            app.update();
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.release(button);
+            app.update();
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+            app.update();
+            (app.world().resource::<Selection>().selected, app.world().get::<Colonist>(teo).unwrap().order)
+        };
+        use crate::state::SelectedKind;
+        assert_eq!(click(worker, MouseButton::Left).0, Some(SelectedKind::Colonist(teo)));
+        let (selected, order) = click(site, MouseButton::Right);
+        assert_eq!(selected, Some(SelectedKind::Colonist(teo)));
+        assert_eq!(order, crate::colonists::ColonistOrder::Work(crate::skills::Job::Build, lab));
+        assert_eq!(click(site, MouseButton::Left).0, Some(SelectedKind::Building(lab)));
     }
 
     /// Partie où la vague de chaleur arrive dans `hours` heures, à 8 h du matin, sans attaque.

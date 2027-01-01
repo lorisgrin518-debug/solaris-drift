@@ -142,6 +142,7 @@ fn spawn_main_menu(
                         Text::new(
                             "- Gerez vos 4 survivants apres le crash sur un desert hostile.\n\
                              - Clic gauche sur un colon (ou sur son portrait en haut) pour le selectionner.\n\
+                             - Clic gauche sur un batiment, un animal ou une plante : un menu montre ce qu'on peut y faire.\n\
                              - Clic droit pour deplacer, recolter, attaquer un nid ou activer un monolithe.\n\
                              - Touche R : prendre le controle du colon choisi, ou lui rendre son autonomie.\n\
                              - Camera : glisser avec le clic gauche, ou souris au bord de l'ecran.\n\

@@ -19,6 +19,7 @@ mod hud;
 mod icons;
 mod industry;
 mod map;
+mod menu;
 mod meteors;
 mod models;
 mod monsters;
@@ -26,6 +27,7 @@ mod mood;
 mod mood_panel;
 mod nav;
 mod outcome;
+mod pick;
 mod props;
 mod research;
 mod research_panel;
@@ -113,6 +115,6 @@ fn main() {
             UiExtrasPlugin,
             (ExpeditionPlugin, ExpeditionPanelPlugin, SavePlugin, FiguresPlugin, AnimalsPlugin, MonstersPlugin, ModelsPlugin),
         ))
-        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin, nav::NavPlugin, heatwave::HeatWavePlugin, meteors::MeteorsPlugin))
+        .add_plugins((awakening::AwakeningPlugin, industry::IndustryPlugin, armory::ArmoryPlugin, attacks::AttacksPlugin, nav::NavPlugin, heatwave::HeatWavePlugin, meteors::MeteorsPlugin, pick::PickPlugin, menu::MenuPlugin))
         .run();
 }
