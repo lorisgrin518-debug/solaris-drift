@@ -1,6 +1,6 @@
 //! Corps animés des colons : modèle, geste selon l'activité, outils et position de sommeil.
 
-use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::f32::consts::{FRAC_PI_4, PI};
 use std::time::Duration;
 
 use bevy::animation::RepeatAnimation;
@@ -108,9 +108,20 @@ struct FigureAssets {
     scenes: Vec<Handle<Scene>>,
     graph: Handle<AnimationGraph>,
     nodes: Vec<AnimationNodeIndex>,
+    /// Forme et matière de chaque objet de `ITEMS`.
+    items: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
 }
 
 /// Chargés dès le menu, pour que l'équipage soit là quand la partie commence.
+/// Objets portés, dans l'ordre des maillages de `objets.glb`.
+const ITEMS: [&str; 6] = ["0_caisse", "1_pioche", "2_pelle", "3_gourde", "4_sac", "5_rouleau"];
+const CRATE: usize = 0;
+const PICK: usize = 1;
+const SHOVEL: usize = 2;
+const FLASK: usize = 3;
+const PACK: usize = 4;
+const ROLL: usize = 5;
+
 fn load_figures(mut commands: Commands, assets: Res<AssetServer>, mut graphs: ResMut<Assets<AnimationGraph>>) {
     let clips = (0..CLIPS.len()).map(|i| assets.load(GltfAssetLabel::Animation(i).from_asset("colons/gestes.gltf")));
     let (graph, nodes) = AnimationGraph::from_clips(clips);
@@ -120,6 +131,13 @@ fn load_figures(mut commands: Commands, assets: Res<AssetServer>, mut graphs: Re
             .collect(),
         graph: graphs.add(graph),
         nodes,
+        items: (0..ITEMS.len())
+            .map(|i| {
+                // Le rouleau partage la matière du sac
+                let look = assets.load(GltfAssetLabel::Material { index: i.min(PACK), is_scale_inverted: false }.from_asset("colons/objets.glb"));
+                (assets.load(GltfAssetLabel::Primitive { mesh: i, primitive: 0 }.from_asset("colons/objets.glb")), look)
+            })
+            .collect(),
     });
 }
 
@@ -268,6 +286,7 @@ fn equip(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     shared: Res<SharedMaterials>,
+    looks: Res<FigureAssets>,
     bones: Query<(Entity, &Name), Added<Name>>,
     parents: Query<&Parent>,
     figures: Query<&Figure>,
@@ -287,26 +306,16 @@ fn equip(
         if left {
             continue;
         }
+        let item = |i: usize| (Mesh3d(looks.items[i].0.clone()), MeshMaterial3d(looks.items[i].1.clone()));
         if back {
             let suit = profiles().get(c.face).map_or(Color::WHITE, |p| p.suit);
             let roll = materials.add(StandardMaterial { base_color: suit, perceptual_roughness: 0.9, ..default() });
-            let mut part = |mesh: Mesh, mat: &Handle<StandardMaterial>, at: Transform| (Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat.clone()), at);
-            let pieces = [
-                part(Cuboid::new(0.25, 0.30, 0.11).into(), &shared.wood, Transform::default()),
-                part(Cuboid::new(0.17, 0.13, 0.05).into(), &shared.scrap, Transform::from_xyz(0.0, -0.05, -0.075)),
-                part(Cuboid::new(0.11, 0.025, 0.02).into(), &shared.crystal, Transform::from_xyz(0.0, -0.01, -0.10)),
-                part(
-                    Capsule3d::new(0.05, 0.22).into(),
-                    &roll,
-                    Transform::from_xyz(0.0, 0.19, 0.0).with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-                ),
-            ];
+            let pieces = [item(PACK), (Mesh3d(looks.items[ROLL].0.clone()), MeshMaterial3d(roll))];
             // Penché pour suivre la courbe du dos
             let worn = Transform::from_xyz(0.0, 0.03, -0.165).with_rotation(Quat::from_rotation_x(0.22));
             // Caisse tenue devant soi, avec ce qu'on rapporte sur le dessus
             let mut color = |c: Color| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.9, ..default() });
             let (leaf, flesh) = (color(Color::srgb(0.30, 0.52, 0.20)), color(Color::srgb(0.58, 0.20, 0.16)));
-            let wood = meshes.add(Cuboid::new(0.42, 0.24, 0.30));
             let mut heap = |mat: &Handle<StandardMaterial>, size: Vec3| {
                 [(-0.11, 0.05, 0.3), (0.02, -0.04, 1.1), (0.12, 0.05, 2.0), (-0.03, 0.06, 2.7), (0.10, -0.06, 0.7), (-0.12, -0.06, 1.7)].map(|(x, z, a)| {
                     let turn = Quat::from_euler(EulerRot::YXZ, a, a * 0.4, a * 0.3);
@@ -321,8 +330,7 @@ fn equip(
                     Cargo::Plant => heap(&leaf, Vec3::new(0.14, 0.08, 0.10)),
                     Cargo::Meat => heap(&flesh, Vec3::new(0.15, 0.08, 0.11)),
                 };
-                let case = (Mesh3d(wood.clone()), MeshMaterial3d(shared.wood.clone()), Transform::default());
-                (cargo, case, goods)
+                (cargo, item(CRATE), goods)
             });
             commands.entity(figure).with_children(|p| {
                 for (cargo, case, goods) in crates {
@@ -345,6 +353,13 @@ fn equip(
         }
         // Repère de la main : +Y vers les doigts, +Z vers le pouce, paume vers -X
         let grip = Transform::from_xyz(-0.03, 0.085, 0.0);
+        // Le manche de la pelle passe par la main gauche
+        let shaft = Transform::from_rotation(Quat::from_rotation_arc(Vec3::Z, SHOVEL_AXIS.normalize()));
+        for (kind, i, held) in [(PropKind::Pick, PICK, Transform::default()), (PropKind::Shovel, SHOVEL, shaft), (PropKind::Flask, FLASK, Transform::default())] {
+            commands.entity(bone).with_children(|p| {
+                p.spawn((Prop { figure, kind }, grip * held, Visibility::Hidden, item(i).0, item(i).1));
+            });
+        }
         let mut hold = |kind: PropKind, pieces: &[(Vec3, Transform, &Handle<StandardMaterial>)]| {
             commands.entity(bone).with_children(|p| {
                 p.spawn((Prop { figure, kind }, grip, Visibility::Hidden)).with_children(|p| {
@@ -356,18 +371,7 @@ fn equip(
         };
         let v = Vec3::new;
         let at = Transform::from_xyz;
-        hold(PropKind::Pick, &[
-            (v(0.035, 0.035, 0.80), at(0.0, 0.0, 0.28), &shared.wood),
-            (v(0.045, 0.46, 0.05), at(0.0, 0.0, 0.66), &shared.scrap),
-        ]);
-        // Le manche passe par la main gauche
-        let shaft = Quat::from_rotation_arc(Vec3::Z, SHOVEL_AXIS.normalize());
         let along = |r: Quat, d: f32| Transform::from_translation(r * Vec3::Z * d).with_rotation(r);
-        let on = |d: f32| along(shaft, d);
-        hold(PropKind::Shovel, &[
-            (v(0.035, 0.035, 1.15), on(0.25), &shared.wood),
-            (v(0.20, 0.025, 0.27), on(0.92), &shared.scrap),
-        ]);
         hold(PropKind::Hammer, &[
             (v(0.03, 0.03, 0.34), at(0.0, 0.0, 0.12), &shared.wood),
             (v(0.06, 0.17, 0.07), at(0.0, 0.0, 0.28), &shared.scrap),
@@ -376,11 +380,6 @@ fn equip(
         hold(PropKind::Ladle, &[
             (v(0.022, 0.022, 0.50), along(spoon, 0.16), &shared.wood),
             (v(0.08, 0.05, 0.08), along(spoon, 0.42), &shared.scrap),
-        ]);
-        hold(PropKind::Flask, &[
-            (v(0.075, 0.075, 0.13), at(0.0, 0.0, 0.01), &shared.wood),
-            (v(0.075, 0.075, 0.13), at(0.0, 0.0, 0.01).with_rotation(Quat::from_rotation_z(FRAC_PI_4)), &shared.wood),
-            (v(0.03, 0.03, 0.07), at(0.0, 0.0, 0.10), &shared.scrap),
         ]);
         hold(PropKind::Knife, &[
             (v(0.035, 0.045, 0.13), at(0.0, 0.0, 0.0), &shared.wood),
@@ -779,6 +778,20 @@ mod tests {
                 });
                 assert!(drawn, "colon {i} : {hand}");
             }
+        }
+    }
+
+    /// Les objets sont chargés par numéro : un ordre changé mettrait une pelle sur le dos.
+    #[test]
+    fn carried_items_keep_their_order() {
+        let glb = std::fs::read("assets/colons/objets.glb").unwrap();
+        let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        let meshes = doc["meshes"].as_array().unwrap();
+        assert_eq!(meshes.iter().map(|m| m["name"].as_str().unwrap()).collect::<Vec<_>>(), ITEMS);
+        for (i, m) in meshes.iter().enumerate() {
+            assert_eq!(m["primitives"].as_array().unwrap().len(), 1);
+            assert_eq!(m["primitives"][0]["material"], i.min(PACK));
         }
     }
 

@@ -6,3 +6,7 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Gestes Pioche, Creuser, Cueillette, Cuisine, Boire, Boite, Dos, Cote, Boule, Allonge, Releve et Depose : captures de mouvement de la base CMU,
 converties en BVH par Bruce Hahne, decoupees et adaptees au squelette des colons. Usage libre, y compris commercial.
 "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."
+
+Objets portes (objets.glb) : caisse, pioche, pelle, gourde et sac de la bibliotheque Mint, licence CC0 1.0, faits par IA.
+https://mint.gg/free-3d-models (wooden-crate, dirty-pickaxe, folding-camp-shovel, metal-water-canteen, survival-hiking-backpack)
+Modifications : alleges, redimensionnes, caisse ouverte, gourde sans bandouliere, rouleau du sac a la couleur du colon.

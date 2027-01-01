@@ -193,6 +193,15 @@ fn swell(mesh: &Mesh, by: f32) -> Option<Mesh> {
     Some(mesh.clone().with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, grown))
 }
 
+/// Attache un contour à ce qu'il entoure, qui a pu disparaître dans la même image (rocher épuisé, bête tuée).
+fn attach(world: &mut World, part: Entity, hull: Entity) {
+    if world.get_entity(part).is_ok() {
+        world.entity_mut(part).add_child(hull);
+    } else {
+        world.despawn(hull);
+    }
+}
+
 fn outline(
     mut commands: Commands,
     aim: Res<Aim>,
@@ -243,7 +252,8 @@ fn outline(
             if let Some(s) = skin {
                 hull.insert(s.clone());
             }
-            hull.set_parent(part);
+            let hull = hull.id();
+            commands.queue(move |world: &mut World| attach(world, part, hull));
         }
     }
 }
@@ -255,6 +265,17 @@ mod tests {
 
     fn looking_at(from: Vec3, to: Vec3) -> Ray3d {
         Ray3d::new(from, Dir3::new(to - from).unwrap())
+    }
+
+    #[test]
+    fn an_outline_survives_the_loss_of_what_it_surrounds() {
+        let mut world = World::new();
+        let (rock, hull, late) = (world.spawn_empty().id(), world.spawn_empty().id(), world.spawn_empty().id());
+        attach(&mut world, rock, hull);
+        assert_eq!(world.get::<Parent>(hull).map(|p| p.get()), Some(rock));
+        world.entity_mut(rock).despawn_recursive();
+        attach(&mut world, rock, late);
+        assert!(world.get_entity(late).is_err());
     }
 
     /// Renvoie ce que vise une caméra posée en hauteur, sur la tête, le corps et à côté d'un colon.
