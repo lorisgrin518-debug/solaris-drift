@@ -219,11 +219,11 @@ mod tests {
         assert_eq!(count::<Building>(&mut app), 4);
     }
 
-    /// Fait avancer la partie de 0,08 h de jeu par image.
+    /// Fait avancer la partie de 0,8 s de jeu par image.
     fn run_hours(app: &mut App, hours: f32) {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(200)));
         app.world_mut().resource_mut::<ColonyState>().speed = 4.0;
-        for _ in 0..(hours / 0.08) as usize {
+        for _ in 0..(hours * crate::state::HOUR / 0.8).round() as usize {
             app.update();
         }
     }
@@ -346,6 +346,36 @@ mod tests {
         for _ in 0..24 { run_hours(&mut app, 1.0); }
         let world = app.world_mut();
         assert!(world.query::<&Colonist>().iter(world).all(|c| !c.body.needs_care()), "chacun son tour");
+    }
+
+    #[test]
+    fn an_ordered_colonist_does_only_that_job_then_waits() {
+        use crate::{buildings::BuildStatus, colonists::ColonistOrder, skills::Job};
+        let mut app = before_the_heat(500.0);
+        let world = app.world_mut();
+        for mut n in world.query::<&mut ResourceNode>().iter_mut(world) { n.marked = true; }
+        // Les autres sont tenus à l'écart : seul Teo construit
+        for mut c in world.query::<&mut Colonist>().iter_mut(world) { c.drafted = true; }
+        let [near, far] = [(5.0, 8.0), (11.0, 9.0)].map(|(x, z)| {
+            let mut site = Building::built(crate::state::BuildingType::Campfire);
+            (site.status, site.progress) = (BuildStatus::Blueprint, 0.0);
+            world.spawn((site, Transform::from_translation(crate::state::ground_pos(x, z, 0.0)))).id()
+        });
+        crew_member(world, "Teo Marsh").obey(ColonistOrder::Work(Job::Build, far));
+        run_hours(&mut app, 4.0);
+        let world = app.world_mut();
+        let done = |e: Entity| world.get::<Building>(e).unwrap().status == BuildStatus::Built;
+        assert!(done(far) && !done(near), "il fait ce chantier, pas le plus proche");
+        assert_eq!(crew_member(world, "Teo Marsh").status, "A vos ordres");
+        // Au lit sur ordre, puis debout une fois repose
+        let mut teo = crew_member(world, "Teo Marsh");
+        teo.rest = 50.0;
+        teo.obey(ColonistOrder::Sleep);
+        run_hours(&mut app, 2.0);
+        assert!(crew_member(app.world_mut(), "Teo Marsh").resting);
+        run_hours(&mut app, 3.0);
+        let teo = crew_member(app.world_mut(), "Teo Marsh");
+        assert!(!teo.resting && teo.rest > 75.0 && teo.status == "A vos ordres", "{} {}", teo.rest, teo.status);
     }
 
     #[test]
@@ -523,7 +553,7 @@ mod tests {
         let prey = world.query_filtered::<Entity, With<PeacefulAnimal>>().iter(world).next().unwrap();
         crate::fauna::bring_down(&mut world.commands(), prey);
         world.flush();
-        run_hours(&mut app, 0.4);
+        run_hours(&mut app, 0.16);
         assert_eq!((count::<PeacefulAnimal>(&mut app), count::<Carcass>(&mut app)), (3, 1));
         run_hours(&mut app, 1.0);
         assert_eq!(count::<Carcass>(&mut app), 0);
@@ -1028,7 +1058,7 @@ mod tests {
         // Un ordre impossible à finir retient Teo en plein soleil, jusqu'au milieu de l'après-midi
         let mut hottest = 0.0f32;
         let mut shaded = false;
-        for _ in 0..92 {
+        for _ in 0..230 {
             let world = app.world_mut();
             let mut s = world.resource_mut::<ColonyState>();
             (s.water, s.food, s.paused) = (90.0, 90.0, false);
@@ -1043,7 +1073,7 @@ mod tests {
                     shaded |= c.status == "A l'ombre";
                 }
             }
-            run_hours(&mut app, 0.1);
+            run_hours(&mut app, 0.8 / crate::state::HOUR);
         }
         let world = app.world_mut();
         assert!(shaded && hottest < 90.0, "{hottest}");
@@ -1174,8 +1204,8 @@ mod tests {
         fence_in(&mut app);
         let far = 12.0 * crate::buildings::BARRIER_HALF;
         let (mut last, mut outings): (std::collections::HashMap<Entity, Vec2>, usize) = default();
-        for _ in 0..400 {
-            run_hours(&mut app, 0.08);
+        for _ in 0..1000 {
+            run_hours(&mut app, 0.8 / crate::state::HOUR);
             let world = app.world_mut();
             for (e, t) in world.query_filtered::<(Entity, &Transform), With<Colonist>>().iter(world) {
                 let (now, inside) = (t.translation.xz(), |p: Vec2| p.abs().max_element() < far);

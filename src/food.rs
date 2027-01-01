@@ -169,7 +169,7 @@ fn grow_fields(time: Res<Time>, mut state: ResMut<ColonyState>, mut fields: Quer
     if state.paused {
         return;
     }
-    let hours = time.delta_secs() * state.speed / 10.0;
+    let hours = time.delta_secs() * state.speed / crate::state::HOUR;
     for (mut field, b) in &mut fields {
         if b.status == BuildStatus::Ruined {
             (field.planted, field.growth) = (None, 0.0);

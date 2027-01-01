@@ -176,7 +176,7 @@ fn renew_herds(
     if state.paused || animals.iter().count() >= HERD_SIZE {
         return;
     }
-    state.herd_timer += time.delta_secs() * state.speed / 10.0;
+    state.herd_timer += time.delta_secs() * state.speed / crate::state::HOUR;
     if state.herd_timer < HERD_RETURN_HOURS {
         return;
     }
@@ -463,7 +463,7 @@ fn update_peaceful(
     for (mut a, mut tr) in &mut q {
         if a.tamed {
             // Les animaux apprivoisés produisent des ressources près du camp
-            state.food += 0.5 * dt / 10.0 * state.research.tamed_yield(a.species);
+            state.food += 0.5 * dt / crate::state::HOUR * state.research.tamed_yield(a.species);
         }
         if tr.translation.distance(a.wander) < 1.5 {
             let (nx, nz) = if a.tamed {

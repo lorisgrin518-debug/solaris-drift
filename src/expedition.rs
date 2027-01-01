@@ -291,7 +291,7 @@ fn advance_expeditions(
     mut state: ResMut<ColonyState>,
     mut colonists: Query<(&mut Colonist, &mut Transform)>,
 ) {
-    let hours = if state.paused { 0.0 } else { time.delta_secs() * state.speed / 10.0 };
+    let hours = if state.paused { 0.0 } else { time.delta_secs() * state.speed / crate::state::HOUR };
     if hours <= 0.0 {
         return;
     }

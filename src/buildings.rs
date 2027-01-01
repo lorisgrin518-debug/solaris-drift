@@ -311,7 +311,7 @@ fn update_buildings(
 ) {
     let rdt = time.delta_secs();
     let dt = if state.paused { 0.0 } else { rdt * state.speed };
-    let hours = dt / 10.0;
+    let hours = dt / crate::state::HOUR;
 
     // 1. Calcul du réseau électrique global (jour/nuit + éruptions)
     let solar_mult = if state.is_night() {

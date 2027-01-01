@@ -40,7 +40,7 @@ const FALL_SECONDS: f32 = 2.4;
 const SKY: Vec3 = Vec3::new(-34.0, 40.0, -26.0);
 const CHUNK: f32 = 8.0;
 /// Attente après la dernière roche, un peu plus longue que sa chute.
-const LAST_FALL: f32 = FALL_SECONDS / 10.0 + 0.1;
+const LAST_FALL: f32 = FALL_SECONDS / crate::state::HOUR + 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meteors {
@@ -100,7 +100,7 @@ fn schedule(mut commands: Commands, time: Res<Time>, mut state: ResMut<ColonySta
     }
     let mut rng = rand::thread_rng();
     let mut next = state.meteors;
-    next.hours -= time.delta_secs() * state.speed / 10.0;
+    next.hours -= time.delta_secs() * state.speed / crate::state::HOUR;
     match next.zone {
         None if next.hours <= WARNING_HOURS => {
             let camp = sites.iter().map(|t| t.translation.xz()).sum::<Vec2>() / sites.iter().count().max(1) as f32;

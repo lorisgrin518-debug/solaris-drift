@@ -67,7 +67,7 @@ impl Good {
         }
     }
 
-    /// Secondes de travail pour un colon moyen (10 secondes = 1 heure).
+    /// Travail pour un colon moyen (10 = 1 heure de jeu).
     pub fn work(self) -> f32 {
         match self {
             Self::Alloy => 10.0,

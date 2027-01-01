@@ -774,6 +774,8 @@ fn update_selection_panel(
                     ColonistOrder::Auto if c.drafted => "MANUEL, il attend vos ordres",
                     ColonistOrder::Auto => "AUTO, il choisit son travail",
                     ColonistOrder::MoveTo(_) => "Deplacement ordonne",
+                    ColonistOrder::Work(..) => "MANUEL, travail ordonne",
+                    ColonistOrder::Sleep => "MANUEL, dort sur votre ordre",
                     ColonistOrder::Harvest(_) => "Recolte ciblee",
                     ColonistOrder::AttackNest(_) => "Assaut sur nid",
                     ColonistOrder::ActivateMonolith(_) => "Activation monolithe",
@@ -789,7 +791,7 @@ fn update_selection_panel(
                     .collect();
                 let traits: Vec<_> = c.traits.iter().map(|t| format!("{} ({})", t.name(), t.desc())).collect();
                 info = format!(
-                    "COLON : {} ({}){}\nStatut : {}\nMode : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nCorps : {}\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit: deplacer / recolter / chasser / attaquer nid / activer monolithe",
+                    "COLON : {} ({}){}\nStatut : {}\nMode : {}\nSante: {:.0}% | Eau: {:.0}% | Faim: {:.0}%\nRepos: {:.0}% | Moral: {:.0}%\nCorps : {}\nArme : {} | Armure : {}\n\n{}{}\n\n{}\n\nClic droit sur le sol, une ressource, un animal, un chantier, un batiment ou un blesse : il y va, puis attend vos ordres",
                     c.name, c.role, inj_lbl, c.status, order_lbl, c.health, c.water, c.food, c.rest, c.morale, c.body.report(),
                     c.weapon.name(), c.armor.name(), skills.join(" | "), tastes, traits.join("\n")
                 );

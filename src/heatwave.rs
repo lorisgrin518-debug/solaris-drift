@@ -65,7 +65,7 @@ fn pass_time(time: Res<Time>, mut state: ResMut<ColonyState>) {
     if state.paused {
         return;
     }
-    let passed = time.delta_secs() * state.speed / 10.0;
+    let passed = time.delta_secs() * state.speed / crate::state::HOUR;
     let mut rng = rand::thread_rng();
     state.heat_wave = match state.heat_wave {
         HeatWave::Coming { hours, .. } if hours <= passed => {

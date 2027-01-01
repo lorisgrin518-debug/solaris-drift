@@ -42,6 +42,10 @@ pub enum ColonistOrder {
     Harvest(Entity),
     AttackNest(Entity),
     ActivateMonolith(Entity),
+    /// Une tâche précise : ce chantier, cette cuisine, ce blessé, cet animal...
+    Work(Job, Entity),
+    /// Dormir jusqu'à être reposé.
+    Sleep,
 }
 
 /// Présence sur la carte, pour les expéditions.
@@ -213,6 +217,13 @@ impl Colonist {
         self.set_job(None);
     }
 
+    /// Reçoit un ordre du joueur, et reste ensuite à sa disposition.
+    pub fn obey(&mut self, order: ColonistOrder) {
+        self.order = order;
+        self.drafted = true;
+        self.resting = false;
+    }
+
     /// Le joueur prend le contrôle, ou rend au colon son autonomie. Renvoie le message à afficher.
     pub fn toggle_control(&mut self) -> String {
         if !self.is_alive() || self.away != Away::Here || self.mood.crisis().is_some() {
@@ -353,7 +364,7 @@ impl Colonist {
         self.skills.can(Skill::Medicine) && self.priorities.0[Job::Heal as usize] != Priority::Never
     }
 
-    fn needs_care(&self) -> bool {
+    pub fn needs_care(&self) -> bool {
         self.is_present() && (self.body.needs_care() || self.health < 50.0)
     }
 
@@ -639,6 +650,10 @@ const FLEE_WITHIN: f32 = 12.0;
 const DRINK: f32 = 4.0;
 const DRINK_GIVES: f32 = 60.0;
 const THIRSTY: f32 = 30.0;
+/// Allure de marche, par rapport à la course.
+const STROLL: f32 = 0.65;
+/// Repos sous lequel un colon dirigé par le joueur réclame un lit.
+const EXHAUSTED: f32 = 20.0;
 /// En dessous, boire passe avant les ordres et la défense.
 const PARCHED: f32 = 10.0;
 /// Distance au centre de l'oasis où l'on s'agenouille pour boire.
@@ -678,7 +693,7 @@ fn update_colonists(
 ) {
     let dt = if state.paused { 0.0 } else { time.delta_secs() * state.speed };
     if dt <= 0.0 { return; }
-    let hours = dt / 10.0;
+    let hours = dt / crate::state::HOUR;
 
     let medbays: Vec<(Entity, Vec3)> = buildings
         .iter()
@@ -843,8 +858,11 @@ fn update_colonists(
         if !can_care {
             c.body.asked = false;
         }
-        let spd_mult = c.body.pace();
-        let work = dt * c.work_speed() * spd_mult;
+        // Au calme on marche ; on ne court qu'en danger
+        let hurry = state.alert || foes.iter().any(|(p, at_the_gates, _)| *at_the_gates || p.distance(tr.translation) < SELF_WATCH);
+        let spd_mult = c.body.pace() * if hurry { 1.0 } else { STROLL };
+        // En dixièmes d'heure
+        let work = hours * 10.0 * c.work_speed() * c.body.pace();
         let mods = c.mods();
 
         // Besoins vitaux
@@ -1125,7 +1143,15 @@ fn update_colonists(
         // Sommeil : dans l'abri le plus proche si possible, sinon à même le sable (plus lent)
         let bed_far = bed.filter(|p| p.distance(tr.translation) > 2.6);
         let recovery = if bed_far.is_some() { 0.0 } else if room.is_some() { 32.0 } else if bed.is_some() { 28.0 } else { 14.0 };
-        if c.update_rest(hours, available && on_call != Some(ent), recovery, slot) {
+        let sent_to_bed = c.order == ColonistOrder::Sleep;
+        c.resting |= sent_to_bed;
+        let alert_before = c.rest >= EXHAUSTED;
+        let slot = if sent_to_bed { Slot::Sleep } else { slot };
+        let asleep = c.update_rest(hours, sent_to_bed || (available && on_call != Some(ent)), recovery, slot);
+        if c.drafted && alert_before && c.rest < EXHAUSTED {
+            state.log(format!("{} tombe de sommeil : clic droit sur un abri, ou R pour lui rendre son autonomie.", c.name));
+        }
+        if asleep {
             c.progress = c.rest / 100.0;
             if let Some(goal) = bed_far {
                 c.status = "Va dormir";
@@ -1149,7 +1175,7 @@ fn update_colonists(
         }
 
         // --- Ordres directs du joueur (clic droit) ---
-        if c.order != ColonistOrder::Auto {
+        if !matches!(c.order, ColonistOrder::Auto | ColonistOrder::Work(..)) {
             c.set_job(None);
         }
         match c.order {
@@ -1239,9 +1265,9 @@ fn update_colonists(
                     }
                     c.status = "Active monolithe";
                     if tr.translation.distance(mtr.translation) > 3.5 {
-                        move_toward(&mut tr, mtr.translation, 3.4 * dt, &mut c, &nav);
+                        move_toward(&mut tr, mtr.translation, 3.4 * spd_mult * dt, &mut c, &nav);
                     } else {
-                        mono.progress = (mono.progress + dt / 10.0).min(1.0);
+                        mono.progress = (mono.progress + dt / crate::state::HOUR).min(1.0);
                         c.progress = mono.progress;
                         if mono.progress >= 1.0 {
                             mono.active = true;
@@ -1261,9 +1287,14 @@ fn update_colonists(
                 }
                 continue;
             }
-            ColonistOrder::Auto => {}
+            ColonistOrder::Sleep => c.order = ColonistOrder::Auto,
+            ColonistOrder::Auto | ColonistOrder::Work(..) => {}
         }
-        if c.drafted {
+        let wanted = match c.order {
+            ColonistOrder::Work(job, target) => Some((job, target)),
+            _ => None,
+        };
+        if c.drafted && wanted.is_none() {
             c.status = "A vos ordres";
             c.set_job(None);
             continue;
@@ -1274,6 +1305,9 @@ fn update_colonists(
         let mut targets: [Option<(Entity, Vec3, f32)>; 9] = [None; 9];
         let here = tr.translation;
         let mut offer = |job: Job, target: Entity, pos: Vec3| {
+            if wanted.is_some_and(|w| w != (job, target)) {
+                return;
+            }
             let d = here.distance(pos);
             let slot = &mut targets[job as usize];
             if slot.map_or(true, |(_, _, best)| d < best) {
@@ -1322,7 +1356,7 @@ fn update_colonists(
         // Un champ qui attend passe avant la cueillette sauvage
         let field = buildings
             .iter()
-            .filter(|(e, b, _)| b.efficiency() > 0.0 && fields.get(*e).is_ok_and(|f| f.needs_work(&state)))
+            .filter(|(e, b, _)| b.efficiency() > 0.0 && wanted.is_none_or(|w| w == (Job::Gather, *e)) && fields.get(*e).is_ok_and(|f| f.needs_work(&state)))
             .map(|(e, _, t)| (e, t.translation, here.distance(t.translation)))
             .min_by(|a, b| a.2.total_cmp(&b.2));
         if field.is_some() {
@@ -1331,7 +1365,18 @@ fn update_colonists(
 
         let job = c.priorities.pick(|j| targets[j as usize].is_some() && c.skills.can(j.skill()) && (!relaxing || j == Job::Heal));
         // Quelqu'un se vide de son sang : les soins passent avant le reste
-        let job = if urgent && c.heals() { Some(Job::Heal) } else { job };
+        let job = if urgent && c.heals() && wanted.is_none() { Some(Job::Heal) } else { job };
+        // L'ordre du joueur passe avant les priorités ; une fois la tâche finie, le colon attend le suivant
+        let job = match wanted {
+            Some((job, _)) => Some(job).filter(|j| targets[*j as usize].is_some()),
+            None => job,
+        };
+        if wanted.is_some() && job.is_none() {
+            c.order = ColonistOrder::Auto;
+            c.set_job(None);
+            state.log(format!("{} n'a plus rien a faire ici et attend vos ordres.", c.name));
+            continue;
+        }
         c.set_job(job);
         let Some((job, (target, target_pos, _))) = job.and_then(|j| targets[j as usize].map(|t| (j, t))) else {
             c.status = "En veille";
@@ -1457,11 +1502,11 @@ fn update_colonists(
             let (b_ent, b_pos, is_build) = (target, target_pos, job == Job::Build);
             c.status = if is_build { "Construit" } else { "Repare" };
             if tr.translation.distance(b_pos) > 2.5 {
-                move_toward(&mut tr, b_pos, 3.3 * dt, &mut c, &nav);
+                move_toward(&mut tr, b_pos, 3.3 * spd_mult * dt, &mut c, &nav);
             } else if let Ok((_, mut b, _)) = buildings.get_mut(b_ent) {
                 let work = c.practice(Skill::Construction, work, &mut state);
                 if is_build {
-                    b.progress = (b.progress + work * 0.25).min(1.0);
+                    b.progress = (b.progress + work / b.kind.build_work()).min(1.0);
                     b.hp = (b.max_hp * b.progress).max(1.0);
                     c.progress = b.progress;
                     if b.progress >= 1.0 {
@@ -1503,7 +1548,7 @@ fn update_colonists(
             let (n_ent, n_pos) = (target, target_pos);
             c.status = if job == Job::Gather { "Cueille" } else { "Extrait" };
             if tr.translation.distance(n_pos) > 2.2 {
-                move_toward(&mut tr, n_pos, 3.1 * dt, &mut c, &nav);
+                move_toward(&mut tr, n_pos, 3.1 * spd_mult * dt, &mut c, &nav);
             } else {
                 c.work_timer += c.practice(job.skill(), work, &mut state);
                 c.progress = c.work_timer / 3.8;

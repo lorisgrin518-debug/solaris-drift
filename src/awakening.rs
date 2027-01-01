@@ -59,7 +59,7 @@ fn gain_life(time: Res<Time>, mut state: ResMut<ColonyState>, buildings: Query<(
         }
     }
     let rate = life_rate(condensers, crops, state.monoliths_active, nests.iter().filter(|n| n.alive).count());
-    state.life = (state.life + rate * time.delta_secs() * state.speed / 10.0).clamp(0.0, 100.0);
+    state.life = (state.life + rate * time.delta_secs() * state.speed / crate::state::HOUR).clamp(0.0, 100.0);
     if let Some((_, news)) = NEWS.get(state.life_stage).filter(|(life, _)| state.life >= *life) {
         state.life_stage += 1;
         state.log(*news);
@@ -79,7 +79,7 @@ fn regrow_plants(
     if state.paused {
         return;
     }
-    state.regrow_timer += time.delta_secs() * state.speed / 10.0;
+    state.regrow_timer += time.delta_secs() * state.speed / crate::state::HOUR;
     if state.regrow_timer < REGROW_HOURS {
         return;
     }

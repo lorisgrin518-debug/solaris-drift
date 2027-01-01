@@ -58,7 +58,7 @@ fn update_atmosphere(
 ) {
     let dt = if state.paused || *screen.get() != AppScreen::Playing { 0.0 } else { time.delta_secs() * state.speed };
     if dt > 0.0 {
-        state.hour += dt / 10.0;
+        state.hour += dt / crate::state::HOUR;
         if state.hour >= 24.0 {
             state.hour -= 24.0;
             state.day += 1;
@@ -66,7 +66,7 @@ fn update_atmosphere(
             state.log(format!("Jour {d}"));
         }
         if !state.heat_wave.is_on() {
-            state.weather_timer -= dt;
+            state.weather_timer -= dt * 10.0 / crate::state::HOUR;
         }
         if state.weather_timer <= 0.0 {
             let mut rng = rand::thread_rng();

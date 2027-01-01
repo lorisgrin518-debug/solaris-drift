@@ -5,9 +5,10 @@ use bevy::pbr::{ScreenSpaceAmbientOcclusion, VolumetricFog};
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal};
 
-use crate::buildings::{spawn_building, Building, snap_barrier};
+use crate::buildings::{spawn_building, BuildStatus, Building, snap_barrier};
 use crate::colonists::{Away, Colonist, ColonistOrder};
 use crate::fauna::PeacefulAnimal;
+use crate::skills::Job;
 use crate::state::{BuildingType, 
     ground_pos, height_at, ActiveDilemma, AppScreen, ColonyState, DamageBuildingEvent, SelectedKind, Selection,
     SpawnVfxEvent, TriggerRaidEvent, MAP_HALF,
@@ -325,6 +326,24 @@ fn handle_shortcuts(
     }
 }
 
+/// Ce qu'un colon envoyé sur ce bâtiment peut y faire.
+fn work_at(b: &Building) -> Option<fn(Entity) -> ColonistOrder> {
+    use BuildingType::*;
+    Some(match b.status {
+        BuildStatus::Blueprint => |e| ColonistOrder::Work(Job::Build, e),
+        BuildStatus::Built if b.hp_ratio() < 0.92 => |e| ColonistOrder::Work(Job::Repair, e),
+        BuildStatus::Built => match b.kind {
+            Lab => |e| ColonistOrder::Work(Job::Study, e),
+            Kitchen => |e| ColonistOrder::Work(Job::Cook, e),
+            Field => |e| ColonistOrder::Work(Job::Gather, e),
+            Workshop | Furnace | Bench => |e| ColonistOrder::Work(Job::Craft, e),
+            Shelter | Room => |_| ColonistOrder::Sleep,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 fn handle_world_clicks(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -401,6 +420,15 @@ fn handle_world_clicks(
             return;
         }
         if let Some(SelectedKind::Colonist(c_ent)) = sel.selected {
+            let patient = colonists
+                .iter()
+                .find(|(e, c, t)| *e != c_ent && c.is_present() && c.needs_care() && t.translation.distance(hit) < 2.2)
+                .map(|(e, ..)| e);
+            let site = buildings
+                .iter()
+                .filter(|(_, b, t)| t.translation.with_y(0.0).distance(hit.with_y(0.0)) < b.kind.radius() + 0.4)
+                .min_by(|a, b| a.2.translation.distance(hit).total_cmp(&b.2.translation.distance(hit)))
+                .and_then(|(e, b, _)| work_at(b).map(|order| order(e)));
             if let Ok((_, mut col, _)) = colonists.get_mut(c_ent) {
                 if !col.is_alive() {
                     state.log(format!("{} est decede(e) et ne peut plus recevoir d'ordre.", col.name));
@@ -410,21 +438,38 @@ fn handle_world_clicks(
                     state.log(format!("{} est en expedition.", col.name));
                     return;
                 }
+                if col.mood.crisis().is_some() {
+                    state.log(format!("{} est en crise et n'ecoute personne.", col.name));
+                    return;
+                }
                 vfx_ev.send(SpawnVfxEvent::MovePing { pos: hit });
+                // Une tâche dont il est incapable est refusée, sans interrompre ce qu'il fait
+                let task = patient.map(|e| ColonistOrder::Work(Job::Heal, e)).or(site);
+                if let Some(ColonistOrder::Work(job, _)) = task.filter(|t| matches!(t, ColonistOrder::Work(job, _) if !col.skills.can(job.skill()))) {
+                    state.log(format!("{} en est incapable ({}).", col.name, job.skill().name()));
+                    return;
+                }
                 if let Some((m_ent, _)) = monoliths.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
-                    col.order = ColonistOrder::ActivateMonolith(m_ent);
+                    col.obey(ColonistOrder::ActivateMonolith(m_ent));
                     state.log(format!("{} se dirige vers le Monolithe.", col.name));
                 } else if let Some((n_ent, _)) = nests.iter().find(|(_, t)| t.translation.distance(hit) < 4.5) {
-                    col.order = ColonistOrder::AttackNest(n_ent);
+                    col.obey(ColonistOrder::AttackNest(n_ent));
                     state.log(format!("{} attaque le Nid cristallin !", col.name));
+                } else if let Some(order) = task {
+                    col.obey(order);
                 } else if let Some((r_ent, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {
                     rn.marked = true;
-                    col.order = ColonistOrder::Harvest(r_ent);
+                    col.obey(ColonistOrder::Harvest(r_ent));
                     state.log(format!("{} va recolter ce gisement.", col.name));
-                } else if let Some((_, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
-                    state.log(a.toggle_hunt());
+                } else if let Some((a_ent, _, mut a)) = animals.iter_mut().find(|(_, t, _)| t.translation.distance(hit) < 2.6) {
+                    if !a.hunted {
+                        state.log(a.toggle_hunt());
+                    }
+                    if a.hunted && col.skills.can(Job::Hunt.skill()) {
+                        col.obey(ColonistOrder::Work(Job::Hunt, a_ent));
+                    }
                 } else {
-                    col.order = ColonistOrder::MoveTo(hit);
+                    col.obey(ColonistOrder::MoveTo(hit));
                 }
             }
         } else if let Some((_, mut rn, _)) = nodes.iter_mut().find(|(_, _, t)| t.translation.distance(hit) < 3.2) {

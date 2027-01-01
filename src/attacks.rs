@@ -94,7 +94,7 @@ fn count_down(mut commands: Commands, time: Res<Time>, mut state: ResMut<ColonyS
     if state.paused {
         return;
     }
-    let hours = time.delta_secs() * state.speed / 10.0;
+    let hours = time.delta_secs() * state.speed / crate::state::HOUR;
     state.resonance = (state.resonance - hours * 0.4).clamp(0.0, 100.0);
     let Some(nest) = nearest_nest(&nests) else {
         if state.attack.announced {

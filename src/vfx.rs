@@ -195,8 +195,9 @@ fn update_dilemma_timer(
         return;
     }
     let dt = time.delta_secs().min(0.05) * state.speed;
-    dilemma.timer += dt;
-    let threshold = if dilemma.next_index == 0 { 42.0 } else { 85.0 };
+    // En heures : rien avant le lendemain de l'atterrissage, le temps de découvrir le camp
+    dilemma.timer += dt / crate::state::HOUR;
+    let threshold = if dilemma.next_index == 0 { 22.0 } else { 12.0 };
     if dilemma.timer >= threshold {
         dilemma.timer = 0.0;
         let idx = dilemma.next_index % DILEMMAS.len();

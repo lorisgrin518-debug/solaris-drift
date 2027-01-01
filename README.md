@@ -5,7 +5,8 @@ Jeu de survie et gestion de colonie 3D natif (Vulkan / DirectX 12 / Metal) sur l
 ## Fonctionnalités (V3)
 - **Menu Principal & Pause (`Échap`)** : caméra cinématique orbitale sur le désert au lancement.
 - **Interface** : ressources et portraits en haut, construction par catégories en bas (Camp, Énergie, Vivres, Production, Défense), alertes à droite, activité affichée au-dessus de chaque colon.
-- **Contrôle direct de l'équipage** : 4 survivants sélectionnables (portraits ou en 3D avec anneau cyan), ordres contextuels au clic droit (déplacement, récolte, assaut de nid, activation de monolithe) et marqueur visuel animé au sol.
+- **Contrôle direct de l'équipage** : 4 survivants sélectionnables (portraits ou en 3D avec anneau cyan), ordres contextuels au clic droit (déplacement, récolte, chantier, réparation, travail dans un bâtiment, chasse, soins, sommeil, assaut de nid, activation de monolithe) et marqueur visuel animé au sol. Un colon qui a reçu un ordre fait ce travail puis attend le suivant.
+- **Rythme** : à vitesse ×1, une journée dure 10 minutes ; un bâtiment prend plus de temps s'il demande plus de matériaux ; les colons marchent au calme et courent en cas de danger.
 - **Colons animés** : 8 personnages reconnaissables à leur portrait (tenue, peau, cheveux) qui marchent, courent, minent à la pioche, cueillent, visent, se détendent au feu et dorment chacun dans leur lit. Corps, tenues et animations de [Quaternius](https://quaternius.com) (CC0), voir `assets/colons/LICENCE.txt`.
 - **Animaux animés** : fennec solaire, Dromacristal et carapace-prisme, sculptés et animés par le code (`src/animals.rs`), qui broutent, trottent, fuient et tombent quand ils sont abattus ; collier rouge une fois apprivoisés.
 - **Monstres animés** : les six créatures hostiles ont un vrai corps, se tournent vers leur cible, marchent, frappent et tombent ; le Cracheur projette de l'acide. Les colons valides lâchent leur travail pour défendre la base, les blessés graves s'enfuient, et les créatures se retournent contre ceux qui leur tirent dessus. Modèles libres d'OpenGameArt retouchés avec Blender, dont deux en CC-BY 3.0 : « Lizardman » de sunburn et « Fire/Ice/Stone Golem » d'umask007. Tous les crédits sont dans `assets/monstres/LICENCE.txt`.
@@ -55,7 +56,7 @@ cargo test
 - **Clic gauche + glisser**, **souris au bord de la fenêtre** ou **ZQSD / WASD / Flèches** : déplacer la caméra
 - **Clic droit + glisser** ou **E / C** : pivoter la caméra · **Molette** : zoom
 - **Clic gauche** : sélectionner (colon, bâtiment, ressource, nid, monolithe, animal) ou poser un bâtiment
-- **Clic droit** : ordonner au colon sélectionné (déplacer, récolter, attaquer un nid, activer un monolithe) ou annuler la construction
-- **R** : prendre le contrôle du colon sélectionné (il attend vos ordres) ou lui rendre son autonomie ; pendant la pose d'une clôture, la tourner
+- **Clic droit** : ordonner au colon sélectionné (déplacer, récolter, construire, réparer, travailler, chasser, soigner, dormir, attaquer un nid, activer un monolithe) ou annuler la construction ; il reste ensuite à vos ordres, même désélectionné
+- **R** : rendre son autonomie au colon sélectionné, ou le garder à vos ordres ; pendant la pose d'une clôture, la tourner
 - **Échap** : Menu Pause · **Espace** : pause rapide · **1 / 2 / 3** : vitesse (×1 / ×2 / ×4)
 - **I** : simuler un impact dynamique sur un bâtiment · **K** : déclencher un assaut test

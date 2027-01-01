@@ -165,7 +165,7 @@ fn setup_dilemma_modal(mut commands: Commands) {
             ))
             .with_children(|card| {
                 card.spawn((
-                    Text::new("ALERTE EVENEMENT - DECISION REQUISE"),
+                    Text::new("EVENEMENT - LE TEMPS EST ARRETE : CHOISISSEZ UNE REPONSE"),
                     TextFont { font_size: 12.0, ..default() },
                     TextColor(Color::srgb(0.28, 0.94, 0.92)),
                 ));

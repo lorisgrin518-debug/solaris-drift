@@ -95,7 +95,17 @@ impl BuildCategory {
     }
 }
 
+/// Secondes réelles que dure une heure de jeu en vitesse x1 : une journée prend dix minutes.
+pub const HOUR: f32 = 25.0;
+
 impl BuildingType {
+    /// Travail de construction, en dixièmes d'heure pour un colon moyen : plus il y a de matériaux, plus c'est long.
+    pub fn build_work(self) -> f32 {
+        let (scrap, stone, crystal, bio) = self.cost();
+        let goods: u32 = self.goods_cost().iter().sum();
+        2.0 + 0.5 * (scrap + stone + crystal + bio + goods as f32)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Solar => "Panneau solaire",

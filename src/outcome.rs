@@ -52,7 +52,7 @@ fn check_outcome(
     if state.paused || state.won || state.monoliths_active < 3 {
         return;
     }
-    state.relay_hours -= time.delta_secs() * state.speed / 10.0;
+    state.relay_hours -= time.delta_secs() * state.speed / crate::state::HOUR;
     if state.relay_hours <= 0.0 {
         state.relay_hours = 0.0;
         state.won = true;
