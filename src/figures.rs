@@ -1,6 +1,6 @@
 //! Corps animés des colons : modèle, geste selon l'activité, outils et position de sommeil.
 
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::time::Duration;
 
 use bevy::animation::RepeatAnimation;
@@ -38,9 +38,16 @@ enum Gesture {
     Talk,
     /// Pose droite, couchée sur le dos par `pose`.
     Sleep,
+    /// Mouvements réels enregistrés (capture CMU), de la pioche à la boiterie.
+    Mine,
+    Dig,
+    Gather,
+    Cook,
+    Drink,
+    Limp,
 }
 
-const CLIPS: [(Gesture, &str); 11] = [
+const CLIPS: [(Gesture, &str); 17] = [
     (Gesture::Idle, "Idle_Loop"),
     (Gesture::Walk, "Walk_Loop"),
     (Gesture::Run, "Jog_Fwd_Loop"),
@@ -52,6 +59,12 @@ const CLIPS: [(Gesture, &str); 11] = [
     (Gesture::Fall, "Death01"),
     (Gesture::Talk, "Idle_Talking_Loop"),
     (Gesture::Sleep, "Sommeil"),
+    (Gesture::Mine, "Pioche"),
+    (Gesture::Dig, "Creuser"),
+    (Gesture::Gather, "Cueillette"),
+    (Gesture::Cook, "Cuisine"),
+    (Gesture::Drink, "Boire"),
+    (Gesture::Limp, "Boite"),
 ];
 
 impl Gesture {
@@ -63,6 +76,7 @@ impl Gesture {
 /// Vitesses naturelles de la marche et de la course, pour que les pieds ne glissent pas.
 const WALK_PACE: f32 = 1.5;
 const RUN_PACE: f32 = 3.6;
+const LIMP_PACE: f32 = 1.2;
 
 #[derive(Resource)]
 struct FigureAssets {
@@ -111,6 +125,10 @@ struct Prop {
 enum PropKind {
     Pack,
     Pick,
+    Shovel,
+    Hammer,
+    Ladle,
+    Flask,
     Knife,
     Spear,
     Bow,
@@ -217,11 +235,33 @@ fn equip(
             (v(0.035, 0.035, 0.80), at(0.0, 0.0, 0.28), &shared.wood),
             (v(0.045, 0.46, 0.05), at(0.0, 0.0, 0.66), &shared.scrap),
         ]);
+        // Le manche passe par la main gauche
+        let shaft = Quat::from_rotation_arc(Vec3::Z, SHOVEL_AXIS.normalize());
+        let along = |r: Quat, d: f32| Transform::from_translation(r * Vec3::Z * d).with_rotation(r);
+        let on = |d: f32| along(shaft, d);
+        hold(PropKind::Shovel, &[
+            (v(0.035, 0.035, 1.15), on(0.25), &shared.wood),
+            (v(0.20, 0.025, 0.27), on(0.92), &shared.scrap),
+        ]);
+        hold(PropKind::Hammer, &[
+            (v(0.03, 0.03, 0.34), at(0.0, 0.0, 0.12), &shared.wood),
+            (v(0.06, 0.17, 0.07), at(0.0, 0.0, 0.28), &shared.scrap),
+        ]);
+        let spoon = Quat::from_rotation_arc(Vec3::Z, LADLE_AXIS.normalize());
+        hold(PropKind::Ladle, &[
+            (v(0.022, 0.022, 0.50), along(spoon, 0.16), &shared.wood),
+            (v(0.08, 0.05, 0.08), along(spoon, 0.42), &shared.scrap),
+        ]);
+        hold(PropKind::Flask, &[
+            (v(0.075, 0.075, 0.13), at(0.0, 0.0, 0.01), &shared.wood),
+            (v(0.075, 0.075, 0.13), at(0.0, 0.0, 0.01).with_rotation(Quat::from_rotation_z(FRAC_PI_4)), &shared.wood),
+            (v(0.03, 0.03, 0.07), at(0.0, 0.0, 0.10), &shared.scrap),
+        ]);
         hold(PropKind::Knife, &[
             (v(0.035, 0.045, 0.13), at(0.0, 0.0, 0.0), &shared.wood),
             (v(0.012, 0.05, 0.24), at(0.0, 0.0, 0.18), &shared.scrap),
         ]);
-        let tip = Quat::from_rotation_x(std::f32::consts::FRAC_PI_4);
+        let tip = Quat::from_rotation_x(FRAC_PI_4);
         hold(PropKind::Spear, &[
             (v(0.035, 0.035, 1.75), at(0.0, 0.0, 0.25), &shared.wood),
             (v(0.018, 0.10, 0.10), at(0.0, 0.0, 1.14).with_rotation(tip), &shared.scrap),
@@ -280,6 +320,9 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
     }
     // `progress` n'avance qu'à pied d'œuvre : être bousculé par un voisin n'interrompt pas le geste
     let at_work = c.progress > 0.0 && !c.resting;
+    if pace > 0.3 && !at_work && c.body.limps() {
+        return Gesture::Limp;
+    }
     if pace > 2.5 && !at_work {
         return Gesture::Run;
     }
@@ -299,12 +342,16 @@ fn gesture_for(c: &Colonist, pace: f32, mining: bool) -> Gesture {
         return armed;
     }
     match c.status {
-        "Extrait" | "Casse tout" => Gesture::Swing,
+        "Extrait" | "Casse tout" => Gesture::Mine,
         "Attaque nid" if c.weapon.is_melee() => Gesture::Swing,
-        "Recolte (ordre)" if mining => Gesture::Swing,
-        "Boit" | "Recolte (ordre)" | "Cueille" | "Recolte le champ" | "Seme" | "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
+        "Recolte (ordre)" if mining => Gesture::Mine,
+        "Recolte (ordre)" | "Cueille" | "Recolte le champ" => Gesture::Gather,
+        "Seme" => Gesture::Dig,
+        "Cuisine" => Gesture::Cook,
+        "Boit" => Gesture::Drink,
+        "Construit" | "Repare" | "Soigne" => Gesture::Kneel,
         "Chasse" | "Poste defensif" | "Defend la base" | "Garde la cloture" | "Fait le guet" | "Attaque nid" => armed,
-        "Etudie" | "Cuisine" | "Fabrique" | "Active monolithe" | "Devore tout" => Gesture::Handle,
+        "Etudie" | "Fabrique" | "Active monolithe" | "Devore tout" => Gesture::Handle,
         "Se detend" | "S'isole" | "A l'ombre" => Gesture::Sit,
         "Rejoint le feu" => Gesture::Talk,
         _ => Gesture::Idle,
@@ -480,6 +527,7 @@ fn play(
             let rate = match f.gesture {
                 Gesture::Walk => f.pace / WALK_PACE,
                 Gesture::Run => f.pace / RUN_PACE,
+                Gesture::Limp => f.pace / LIMP_PACE,
                 Gesture::Sleep => 0.4,
                 _ => 1.0,
             };
@@ -487,6 +535,11 @@ fn play(
         }
     }
 }
+
+/// De la main droite vers la gauche pendant qu'on creuse, dans le repère de la main droite.
+const SHOVEL_AXIS: Vec3 = Vec3::new(-0.12, 0.21, 0.03);
+/// Le bas, un peu en avant, pendant qu'on remue la marmite.
+const LADLE_AXIS: Vec3 = Vec3::new(-0.75, 0.45, -0.49);
 
 /// Un peu moins que la durée de `Death01`, pour finir la chute normalement.
 const FALL_SECS: f32 = 2.35;
@@ -499,10 +552,15 @@ fn in_arms(c: &Colonist) -> bool {
 fn show_props(figures: Query<&Figure>, crew: Query<&Colonist>, mut props: Query<(&Prop, &mut Visibility)>) {
     for (prop, mut vis) in &mut props {
         let Ok(f) = figures.get(prop.figure) else { continue };
-        let weapon = crew.get(f.owner).ok().filter(|c| c.is_alive() && in_arms(c)).map(|c| c.weapon);
+        let owner = crew.get(f.owner).ok();
+        let weapon = owner.filter(|c| c.is_alive() && in_arms(c)).map(|c| c.weapon);
         let shown = match prop.kind {
             PropKind::Pack => f.gesture != Gesture::Sleep,
-            PropKind::Pick => f.gesture == Gesture::Swing && weapon.is_none(),
+            PropKind::Pick => f.gesture == Gesture::Mine,
+            PropKind::Shovel => f.gesture == Gesture::Dig,
+            PropKind::Hammer => f.gesture == Gesture::Kneel && owner.is_some_and(|c| c.status != "Soigne"),
+            PropKind::Ladle => f.gesture == Gesture::Cook,
+            PropKind::Flask => f.gesture == Gesture::Drink,
             PropKind::Knife => weapon == Some(WeaponKind::Knife),
             PropKind::Spear => weapon == Some(WeaponKind::Spear),
             PropKind::Bow => weapon == Some(WeaponKind::Bow),
@@ -549,6 +607,38 @@ mod tests {
         }
     }
 
+    /// Deux colons ont longtemps eu des manches vides : chaque corps doit afficher ses deux mains.
+    #[test]
+    fn every_colonist_has_both_hands() {
+        for i in 0..FIGURES {
+            let doc = read(&format!("colon_{i}.gltf"));
+            let bin = std::fs::read(format!("{}/assets/colons/colon_{i}.bin", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let int = |v: &serde_json::Value| v.as_u64().unwrap_or(0) as usize;
+            // Entiers d'un accesseur, et leur nombre par élément
+            let list = |id: &serde_json::Value| -> Vec<usize> {
+                let a = &doc["accessors"][int(id)];
+                let start = int(&doc["bufferViews"][int(&a["bufferView"])]["byteOffset"]) + int(&a["byteOffset"]);
+                let n = int(&a["count"]) * if a["type"] == "VEC4" { 4 } else { 1 };
+                match int(&a["componentType"]) {
+                    5121 => bin[start..start + n].iter().map(|b| *b as usize).collect(),
+                    5123 => bin[start..start + n * 2].chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).collect(),
+                    _ => bin[start..start + n * 4].chunks(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect(),
+                }
+            };
+            for hand in ["index_02_l", "index_02_r"] {
+                let drawn = doc["nodes"].as_array().unwrap().iter().filter(|n| n.get("mesh").is_some()).any(|n| {
+                    let joints = doc["skins"][int(&n["skin"])]["joints"].as_array().unwrap();
+                    let Some(bone) = joints.iter().position(|j| doc["nodes"][int(j)]["name"] == hand) else { return false };
+                    doc["meshes"][int(&n["mesh"])]["primitives"].as_array().unwrap().iter().any(|p| {
+                        let held = list(&p["attributes"]["JOINTS_0"]);
+                        list(&p["indices"]).iter().any(|v| held[v * 4..v * 4 + 4].contains(&bone))
+                    })
+                });
+                assert!(drawn, "colon {i} : {hand}");
+            }
+        }
+    }
+
     #[test]
     fn a_full_crew_finds_separate_places_to_sleep() {
         let spots: Vec<Vec3> = (0..).map_while(|i| sleeping_place(BuildingType::Shelter, i)).collect();
@@ -564,17 +654,27 @@ mod tests {
         let mut c = Colonist::new("Test", "Test", Vec3::ZERO);
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Idle);
         c.status = "Extrait";
-        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Swing);
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Mine);
         assert_eq!(gesture_for(&c, 3.3, false), Gesture::Run);
         assert_eq!(gesture_for(&c, 1.2, false), Gesture::Walk);
         c.progress = 0.4;
-        assert_eq!(gesture_for(&c, 1.2, false), Gesture::Swing);
+        assert_eq!(gesture_for(&c, 1.2, false), Gesture::Mine);
         c.resting = true;
         assert_eq!(gesture_for(&c, 1.2, false), Gesture::Walk);
         c.resting = false;
         c.status = "Recolte (ordre)";
-        assert_eq!(gesture_for(&c, 0.0, true), Gesture::Swing);
+        assert_eq!(gesture_for(&c, 0.0, true), Gesture::Mine);
+        assert_eq!(gesture_for(&c, 0.0, false), Gesture::Gather);
+        for (status, gesture) in [("Boit", Gesture::Drink), ("Seme", Gesture::Dig), ("Cuisine", Gesture::Cook), ("Construit", Gesture::Kneel)] {
+            c.status = status;
+            assert_eq!(gesture_for(&c, 0.0, false), gesture, "{status}");
+        }
+        c.progress = 0.0;
+        c.body.catch(crate::health::Ailment::Wound);
+        assert_eq!(gesture_for(&c, 2.0, false), Gesture::Limp);
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Kneel);
+        c.body.treat(false);
+        assert_eq!(gesture_for(&c, 2.0, false), Gesture::Walk);
         c.fire_cd = 1.0;
         c.weapon = WeaponKind::Spear;
         assert_eq!(gesture_for(&c, 0.0, false), Gesture::Swing);

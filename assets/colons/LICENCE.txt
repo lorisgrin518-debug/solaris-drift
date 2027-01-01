@@ -2,3 +2,7 @@ Corps, tenues et animations : Quaternius (https://quaternius.com), licence CC0 1
 Packs d'origine : Universal Base Characters, Modular Character Outfits - Fantasy, Universal Animation Library.
 Modifications pour Solaris Drift : assemblage, couleurs, textures reduites, barbes.
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Gestes Pioche, Creuser, Cueillette, Cuisine, Boire et Boite : captures de mouvement de la base CMU,
+converties en BVH par Bruce Hahne, decoupees et adaptees au squelette des colons. Usage libre, y compris commercial.
+"The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."

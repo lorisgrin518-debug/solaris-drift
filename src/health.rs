@@ -94,6 +94,11 @@ impl Body {
         self.needs_care() || self.cases.iter().any(|c| c.left > c.kind.hours() * 0.5)
     }
 
+    /// Boite tant que la plaie n'est pas pansée : on voit de loin qui a besoin d'un soigneur.
+    pub fn limps(&self) -> bool {
+        self.cases.iter().any(|c| !c.treated && c.kind == Ailment::Wound)
+    }
+
     /// Vitesse de marche et de travail.
     pub fn pace(&self) -> f32 {
         self.cases.iter().map(|c| if c.treated { 0.85 } else { 0.65 }).fold(1.0, f32::min)
